@@ -1,6 +1,6 @@
 # Requirements traceability D1–D50
 
-Evidence date: 2026-11-30 (updated after review round 2 remediation). Branch: feature/framework-v1. D1–D20 numbering confirmed by the product owner on 2026-11-30.
+Evidence date: 2026-11-30 (updated after review round 3 remediation). Branch: feature/framework-v1. D1–D20 numbering confirmed by the product owner on 2026-11-30.
 Status values: **Implemented (unreviewed)** = code and passing tests exist, and a separate-session review has not yet cleared it. **Partial**, **Documented** (policy text only), **Not started**, **Blocked**.
 No requirement is Complete: that needs independent review by a separate session, and nothing is merged or deployed.
 Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew agent validate agents/specs` (0 problems).
@@ -16,7 +16,7 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 | D6 | Push feature branches | Documented | workflow | None | Guard against protected-branch pushes. |
 | D7 | Create PRs only when project policy permits (default off) | Documented | policy v2; owner decision 2026-11-30: off by default, off for this project | None | No PR code exists by design. Add a project-policy flag if enabled later. |
 | D8 | Never automatically merge PRs | Documented | `AGENTS.md` | None | Guard hook. Nothing merges today. |
-| D9 | Require independent code review | Partial | `adf-reviewer.json`; `validate-handover` accepts reviewed/merged/deployed only with `reviewer=<id> session=<id> record=docs/review/review-record*.md` where the record has no symlinks, carries Reviewer, Session, Reviewed commit and Verdict, matches the evidence and handover commit, and is not FAIL | `tests/test_coord.py` Handover, ReviewIntegrity | Format and consistency are checked. Reviewer independence is NOT proven by any check (`docs/trust-model.md`): a human must confirm a separate session. Round 3 on the remediation commit pending. |
+| D9 | Require independent code review | Partial | `adf-reviewer.json`; `validate-handover` accepts reviewed/merged/deployed only with `reviewer=<id> session=<id> record=docs/review/review-record*.md` where the record has no symlinks, carries Reviewer, Session, Reviewed commit and Verdict, matches the evidence and handover commit, is not FAIL, and names a commit that exists (existence only: not checked that it is on this branch or that the record is committed) | `tests/test_coord.py` Handover, ReviewIntegrity; `tests/test_round3.py` ReviewCommit | Format and consistency are checked. Reviewer independence is NOT proven by any check (`docs/trust-model.md`): a human must confirm a separate session. Round 3 on the remediation commit pending. |
 | D10 | Run tests and fix failures | Partial | workflow; `resume-check --run` | `tests/test_coord.py` Resume (`--run` pass/fail) | No repair loop. |
 | D11 | Update Trello and documentation | Partial (docs); Blocked (Trello) | `docs/`, handovers | handover validator tests | Trello unverified. Doc-staleness check (D27). |
 | D12 | Generate persistent handovers | Implemented (unreviewed) | `templates/handover.md`, `docs/handovers/`, `validate-handover` | `tests/test_coord.py` Handover | No generator; agents fill by hand. |
@@ -35,7 +35,7 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 | D21 | Resume unfinished work from durable handovers | Partial | `scripts/adf_coord.py` (`validate-handover`, `resume-check`), `templates/handover.md` | `tests/test_coord.py` Handover, ReviewIntegrity, Resume | Remediated after rounds 1-2; round 3 pending. Real-session recovery drill. |
 | D22 | Prioritise by dependencies and value | Documented | `agents/specs/adf-project-manager.json` | T2 (spec exists) | Ranking rule not implemented; task selection needs a provider (D1). |
 | D23 | Assign by specialisation | Partial | `agents/roles.md`, `agents/specs/` | `tests/test_adf.py` Specs | Role-to-task routing table. |
-| D24 | Central task reservation; isolated worktrees | Partial | `scripts/adf_coord.py` reservations: store lock, schema validation, normalised paths, owner token (hash stored), private 0700 state dir, same conflict check for reserve and recover | `tests/test_coord.py` Reservations, ReservationHardening, OwnershipAndSchema | Local machine, single OS user only. Token check is local ownership verification, NOT authenticated multi-user identity (`docs/trust-model.md`). Worktree helper. Round 3 pending. |
+| D24 | Central task reservation; isolated worktrees | Partial | `scripts/adf_coord.py` reservations: store lock, schema validation, normalised paths, owner token (hash stored), private 0700 state dir, case-insensitive id collision check and create-only writes, same conflict check for reserve and recover | `tests/test_coord.py` Reservations, ReservationHardening, OwnershipAndSchema; `tests/test_round3.py` Reservations | Local machine, single OS user only. Token check is local ownership verification, NOT authenticated multi-user identity (`docs/trust-model.md`). Worktree helper. Round 3 pending. |
 | D25 | Versioned development memory in GitHub; no credentials | Partial | `docs/handovers/`, `scripts/adf_coord.py` redaction | `tests/test_coord.py` Log; `test_no_secrets_in_repo` | Memory layout; central GitHub store. |
 | D26 | Reusable validated solutions in GitHub | Not started | none | None | `solutions/` format and validation. |
 | D27 | Auto-update stale docs; approval for big deletions | Not started | none | None | Staleness check. Deletion-size guard. |
@@ -44,7 +44,7 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 | D30 | Track token/cost metrics; unknown if unavailable | Partial | `templates/handover.md`, `templates/standup.md` (fields) | None | Metric source not verified. |
 | D31 | Route simple tasks to cheaper models within budget | Not started | none | None | Model routing rule. Kiro spec `model` field exists; routing unverified. |
 | D32 | Recover interrupted sessions; verify state first | Partial | same as D21 | same as D21 | Same as D21. |
-| D33 | Central activity log with evidence; redact secrets | Partial | `scripts/adf_coord.py` (`log`, JSONL, 0600, `O_NOFOLLOW`), `scripts/adf_secrets.py` redaction | `tests/test_coord.py` Log, Redaction (17 synthetic credential formats) | Redaction is best effort, misses bare high-entropy strings, and is not a scanner. Central (cross-machine) log; wire agents to call it; commit/test fields are caller-supplied, not verified. |
+| D33 | Central activity log with evidence; redact secrets | Partial | `scripts/adf_coord.py` (`log`, JSONL, 0600, `O_NOFOLLOW`), `scripts/adf_secrets.py` redaction | `tests/test_coord.py` Log, Redaction (17 synthetic credential formats); `tests/test_round3.py` Secrets (prose kept, round-3 formats, no ReDoS) | Redaction is best effort, still misses bare high-entropy strings and some structured forms (listed in `docs/trust-model.md`), and is not a scanner. Central (cross-machine) log; wire agents to call it; commit/test fields are caller-supplied, not verified. |
 | D34 | Escalate only when needed; continue unrelated work | Partial | `scripts/adf_coord.py` activity log (blocker notes) | None specific | Blocker register format. |
 | D35 | Daily progress report | Partial | `templates/standup.md` | None | Generator. Schedule and channel pending owner. |
 
@@ -52,8 +52,8 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 | ID | Requirement | Status | Implementation files | Test evidence | Remaining work |
 |---|---|---|---|---|---|
 | D36 | Scan dependencies/changes for vulnerabilities | Not started | none | None | Pick scanner per repo. |
-| D37 | Scan for secrets; never commit | Partial | `scripts/adf.py scan` (runs Gitleaks only if already installed; `.gitleaks.toml`), `scripts/adf.py check` and `adf_secrets.py` patterns | `tests/test_adf_round2.py` Scan (wrapper with a fake executable), `test_no_secrets_in_repo`, Redaction | Gitleaks has NOT been executed on this machine (not installed), so no scanner result exists. Pre-commit hook and CI step not built. |
-| D38 | Tests for new functionality | Partial | `tests/` | 106 tests (`tests/`) | Coverage not measured. |
+| D37 | Scan for secrets; never commit | Partial | `scripts/adf.py scan` (runs Gitleaks only if already installed; `.gitleaks.toml`), `scripts/adf.py check` and `adf_secrets.py` patterns | `tests/test_adf_round2.py` and `tests/test_round3.py` Scan (wrapper, history plus working-tree passes, with fake executables), `test_no_secrets_in_repo`, Redaction | Gitleaks has NOT been executed on this machine (not installed), so no scanner result exists. Pre-commit hook and CI step not built. |
+| D38 | Tests for new functionality | Partial | `tests/` | 127 tests (`tests/`) | Coverage not measured. |
 | D39 | API compatibility checks; breaking changes need approval | Not started | none | None | Per-repo contract tests. |
 | D40 | Review AWS cost estimates | Not started | `agents/specs/adf-devops.json` (role) | None | Cost review checklist. |
 | D41 | Update architecture diagrams on boundary change | Not started | none | None | Diagram location and trigger. |
@@ -69,4 +69,4 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 
 ## Counts (computed from the tables, 50 rows)
 Blocked (Trello unverified): 1; Documented: 12; Implemented (unreviewed): 1; Not started: 14; Partial: 21; Partial (docs); Blocked (Trello): 1
-Test total: 106 tests, all pass (`tests/test_adf.py`, `tests/test_adf_round2.py`, `tests/test_coord.py`). Not independently verified: round 3 on the remediation commit is pending.
+Test total: 127 tests, all pass (`tests/test_adf.py`, `tests/test_adf_round2.py`, `tests/test_round3.py`, `tests/test_coord.py`). Round 3 (PASS WITH CONDITIONS, commit 475c54a) found 2 Medium and 10 Low issues; they are fixed in the later commit, which no independent session has reviewed (round 4 pending).

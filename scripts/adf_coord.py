@@ -81,7 +81,12 @@ def _read_nofollow(path, limit=262144):
 
 
 def _num(x):
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(float(x))  # float() raises OverflowError for absurdly large ints
+    except (OverflowError, ValueError):
+        return False
 
 
 def valid_reservation(task, r):
@@ -133,16 +138,21 @@ class Store:
                 if not valid_reservation(task, r):
                     raise ValueError("schema")
                 out[task] = r
-            except (ValueError, OSError):  # bad JSON, bad schema, symlink, non-file: treated as corrupt and expired
+            except (ValueError, OSError, RecursionError, OverflowError):  # bad JSON/schema/nesting, symlink, non-file: corrupt+expired
                 out[task] = self._corrupt(task)
         return out
 
-    def _write(self, task, r):
+    def _write(self, task, r, create_only=False):
+        """Atomic write. create_only: fail if the file exists under ANY spelling (link() never replaces, and on a
+        case-insensitive filesystem 'Alpha' and 'alpha' are the same name)."""
         fd, tmp = tempfile.mkstemp(dir=self.res, prefix=".", suffix=".tmp")  # unique, O_EXCL, mode 0600
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(json.dumps(r, indent=2)); f.flush(); os.fsync(f.fileno())
-            os.replace(tmp, self._path(task))  # atomic; replaces a symlink, never follows it
+            if create_only:
+                os.link(tmp, self._path(task)); os.unlink(tmp)
+            else:
+                os.replace(tmp, self._path(task))  # atomic; replaces a symlink, never follows it
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -197,6 +207,9 @@ class Store:
         lock = self._lock()
         try:
             allr = self._all()
+            alias = next((t for t in allr if t.lower() == task.lower() and t != task), None)
+            if alias:  # case-insensitive filesystems (default macOS) would map both ids to one file
+                return False, f"task {task} collides with existing task {alias} (ids are case-insensitive)"
             if task in allr:
                 cur = allr[task]
                 why = "expired; use recover" if self.expired(cur) else f"held by {cur['owner']}"
@@ -205,9 +218,13 @@ class Store:
             if why:
                 return False, why
             now = self.now()
-            self._write(task, {"task": task, "owner": owner, "branch": branch, "worktree": worktree,
-                               "paths": list(paths), "source": source, "created": now, "expires": now + ttl,
-                               "token_hash": self._issue_token()})
+            try:
+                self._write(task, {"task": task, "owner": owner, "branch": branch, "worktree": worktree,
+                                   "paths": list(paths), "source": redact(source), "created": now, "expires": now + ttl,
+                                   "token_hash": self._issue_token()}, create_only=True)
+            except FileExistsError:
+                self.last_token = None
+                return False, f"task {task} already reserved (file exists)"
             self._log({"event": "reserve", "task": task, "agent": owner, "branch": branch})
             return True, "reserved"
         finally:
@@ -416,6 +433,9 @@ def validate_handover(text, root=None):
                                 errs.append("handover has no commit hash to compare with the reviewed commit")
                             elif not (hc.startswith(rc_) or rc_.startswith(hc)):
                                 errs.append(f"reviewed commit {rc_} is not the handover commit {hc}")
+                            if hc and _git(root, "rev-parse", "--git-dir")[0] == 0 and \
+                                    _git(root, "cat-file", "-e", f"{rc_}^{{commit}}")[0] != 0:
+                                errs.append(f"reviewed commit {rc_} does not exist in the repository")
                             if rec["Verdict"] == "FAIL":
                                 errs.append("review verdict is FAIL; status cannot be reviewed")
             if first == "implemented" and NO_RESULTS.match(f.get("Commands and actual results", "")):

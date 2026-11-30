@@ -52,6 +52,8 @@ Whether Codex reads `AGENTS.md` is documented by Kiro Crew but untested here: th
 - Each backup is stored with its SHA-256 in `.adf-manifest`. Rollback refuses (exit 1) if a backup does not match, even with `--force`.
 - Rollback refuses (exit 2) if you edited an affected file after the install. `--force` first saves your current copy in `.adf-backup/rb-<stamp>/`.
 - An invalid destination (a file, unwritable path) gives a one-line error, not a traceback.
+- A managed file larger than 4 MiB is refused (exit 2), never truncated into a backup. File permission bits are kept across install and rollback.
+- If an install fails or is interrupted (Ctrl-C), it undoes what it did. If the undo itself fails (for example the disk is full), it prints `UNDO INCOMPLETE` with the backup folder; restore your originals from there by hand.
 - Details and limits: `docs/trust-model.md`.
 
 ## Secret scan
@@ -63,3 +65,5 @@ Whether Codex reads `AGENTS.md` is documented by Kiro Crew but untested here: th
 - Parent directories of `--dest` are not checked for symlinks (macOS `/tmp` and `/var` are symlinks).
 - macOS and Linux only (`flock`, `dir_fd`). Not supported on Windows.
 - Deleting `.adf-manifest` makes every edited `adf-*` file a conflict, and rollback history is lost.
+- Manifests written by earlier versions of `adf.py` (before the hashed-backup format) are rejected with `invalid manifest`. Only test destinations have them. To recover, move `.adf-manifest` and `.adf-backup/` aside (do not delete the backups until you have checked them), then install again; existing identical files report `keep`, edited ones report a conflict.
+- Leftover `.<name>.<pid>.<random>.adf-tmp` files after a crash are not cleaned up automatically; delete them by hand.

@@ -307,11 +307,14 @@ class Scan(Base):
 
     def test_command_line_and_config(self):
         with mock.patch.object(adf.subprocess, "run") as sr:
-            sr.return_value = subprocess.CompletedProcess([], 0, "", "")
+            sr.return_value = subprocess.CompletedProcess([], 0, "v", "")
             adf.scan("/x/gitleaks")
-        cmd = sr.call_args[0][0]
-        self.assertEqual(cmd[:2], ["/x/gitleaks", "detect"]); self.assertIn("--redact", cmd); self.assertIn("--exit-code", cmd)
-        self.assertTrue((ROOT / ".gitleaks.toml").is_file()); self.assertIn("--config", cmd)
+        cmds = [c.args[0] for c in sr.call_args_list]
+        self.assertEqual(cmds[0], ["/x/gitleaks", "version"])
+        for cmd in cmds[1:]:
+            self.assertEqual(cmd[:2], ["/x/gitleaks", "detect"]); self.assertIn("--redact", cmd); self.assertIn("--exit-code", cmd)
+            self.assertIn("--config", cmd)
+        self.assertTrue((ROOT / ".gitleaks.toml").is_file())
 
     def test_check_survives_malformed_specs(self):
         with tempfile.TemporaryDirectory() as s:

@@ -4,7 +4,7 @@ Approved scope: Phases A, B, C and the round-2 remediation (done in the latest c
 
 | # | Task | Covers | Needs |
 |---|---|---|---|
-| 1 | Round 3 review of the remediation commit by a fresh separate session, recorded in `docs/review/review-record-3.md` | D9, D20, D21, D24, D37, D46, D49, D50 | A new reviewer session (not the author, not the round-2 chat). Approved by owner; arranged in the handover |
+| 1 | Round 4 review of the round-3 remediation by a fresh separate session, recorded in `docs/review/review-record-4.md` | D9, D20, D21, D24, D37, D46, D49, D50 | A new reviewer session (not the author, not the round-2 chat, ideally not the round-3 subagent). Needs the owner's go-ahead (round 3 was the approved one) |
 | 2 | Run Gitleaks (`python3 scripts/adf.py scan`), add a pre-commit hook and CI step | D36, D37 | Owner installs Gitleaks (ADF never installs it) |
 | 3 | Validate Trello access and capabilities, then define a task-provider interface | D1, D11 | Owner provides access |
 | 4 | Worktree helper (`git worktree add` bound to a reservation) | D13, D24 | none |

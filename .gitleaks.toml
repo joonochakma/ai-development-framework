@@ -7,4 +7,4 @@ useDefault = true
 
 [allowlist]
 description = "synthetic credentials assembled at runtime for the redaction tests"
-paths = ['''tests/.*''']
+paths = ['''tests/test_coord.py''', '''tests/test_round3.py''']
