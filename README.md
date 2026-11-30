@@ -12,4 +12,4 @@ Status: foundation initialization; automation not yet operational.
 - `python3 scripts/adf.py install-codex --target <dir>` write Codex `AGENTS.md`
 - `python3 scripts/adf.py scan` run Gitleaks if you already have it (never installs it)
 - `python3 -m unittest discover -s tests`
-Handovers: `docs/handovers/`. Trust model and known limits: `docs/trust-model.md`. Review records: `docs/review/`. macOS and Linux only. Not independently verified at the latest commit: a third review is pending.
+Handovers: `docs/handovers/`. Trust model and known limits: `docs/trust-model.md`. Review records: `docs/review/`. macOS and Linux only. Not independently verified at the latest commit: reviewed through round 4 by same-family agent sessions (READY WITH CONDITIONS), not human review.

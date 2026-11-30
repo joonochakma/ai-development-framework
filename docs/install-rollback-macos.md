@@ -1,6 +1,6 @@
 # Local install and rollback (macOS)
 
-Status: tested only against temporary directories (`tests/test_adf.py`, `tests/test_adf_round2.py`); not independently verified at the current commit (round 3 pending). Global install into `~/.kiro/agents` has NOT been done and needs owner approval.
+Status: tested only against temporary directories (`tests/test_adf.py`, `tests/test_adf_round2.py`); reviewed through round 4 by same-model-family agent sessions (READY WITH CONDITIONS, `docs/review/review-record-4.md`); this is not human review and not authenticated independent review. Global install into `~/.kiro/agents` has NOT been done and needs owner approval.
 The installer touches only `adf-*.json`, `.adf-manifest` and `.adf-backup/` inside the destination.
 Exit codes: 0 ok, 1 problem or drift, 2 conflict (nothing written).
 
@@ -23,7 +23,7 @@ python3 scripts/adf.py status --dest "$KIROCREW_SCRATCH/agents-test"
 
 ## Install into ~/.kiro/agents (after approval)
 1. Dry run: `python3 scripts/adf.py install-kiro --dry-run`
-2. Optional full backup: `cp -Rp ~/.kiro/agents ~/.kiro/agents-backup-$(date +%Y%m%d)`
+2. MANDATORY full backup before any install into `~/.kiro/agents`: `cp -Rp ~/.kiro/agents ~/.kiro/agents-backup-$(date +%Y%m%d)`. Always pass an explicit `--dest` for the first pilot runs (a scratch directory first).
 3. Install: `python3 scripts/adf.py install-kiro`
 4. Check: `python3 scripts/adf.py status` and `kirocrew agent validate`
 
@@ -36,7 +36,7 @@ python3 scripts/adf.py rollback --dry-run
 python3 scripts/adf.py rollback
 ```
 This undoes the last install or sync: it removes files that install created and restores backed-up files from `~/.kiro/agents/.adf-backup/<stamp>/` after checking their hashes. It stops with exit 2 if you edited an affected file since the install (nothing is changed). Run it again to undo the one before. Do not use `--force` unless you accept that your edited copies are moved to `.adf-backup/rb-<stamp>/`.
-Manual fallback: `rm ~/.kiro/agents/adf-*.json ~/.kiro/agents/.adf-manifest`. Other agents (`kirocrew*.json`) are never touched.
+Manual fallback: restore from the backup copy you made in step 2. Do not use `rm ~/.kiro/agents/adf-*.json`: it also deletes any `adf-*` agents of your own and restores nothing.
 
 ## Codex
 ```
@@ -58,6 +58,11 @@ Whether Codex reads `AGENTS.md` is documented by Kiro Crew but untested here: th
 
 ## Secret scan
 `python3 scripts/adf.py scan` runs Gitleaks if it is already installed. It never installs it. Exit 0 clean, 1 findings or error, 3 Gitleaks not found (scan not run). Run it before you push. It has not been executed on the development machine.
+
+## Pilot conditions and open Low findings (round 4)
+- Do not close the terminal or kill the process during an install. Only Ctrl-C is undone automatically. After SIGTERM, SIGHUP, SIGKILL or power loss a forced install can leave an edited file overwritten with no manifest entry; the original is in the newest `.adf-backup/<stamp>/` folder. Compare it with the file, restore by hand, then re-run (R4-02).
+- Do not set the sticky bit or other special mode bits on managed files. A sticky-bit file makes a forced install write a manifest the loader then rejects; recover by moving `.adf-manifest` aside as described below (R4-01).
+- Avoid `--force` on files you edited unless the step-2 backup exists.
 
 ## Known limits
 - Whether kiro-cli loads `adf-*` specs, and whether `tools` / `allowedTools` are enforced, is untested at runtime.

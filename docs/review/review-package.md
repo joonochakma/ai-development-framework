@@ -1,6 +1,6 @@
 # Independent review package
 
-Status: round 1 (`ed12b06`, FAIL), round 2 (`b2f979c`, PASS WITH CONDITIONS) and round 3 (`475c54a`, PASS WITH CONDITIONS, `docs/review/review-record-3.md`) are done. The commit that remediates round 3 has NOT been independently reviewed. Round 4 must be written to `docs/review/review-record-4.md` by a fresh session (not the author, not the round-2 chat; the round-3 subagent has seen this code, so prefer a new one).
+Status: round 1 (`ed12b06`, FAIL), round 2 (`b2f979c`, PASS WITH CONDITIONS), round 3 (`475c54a`, PASS WITH CONDITIONS) and round 4 (`b38f7e4`, READY WITH CONDITIONS, `docs/review/review-record-4.md`) are done. All reviewers were agent sessions of the same model family, not human reviewers. Open Lows R4-01 to R4-04 are in `docs/next-tasks.md`; any code change for them needs a new review.
 Reproduce: `python3 -m unittest discover -s tests` (127 tests), `python3 scripts/adf.py check`, `kirocrew agent validate agents/specs`, and `python3 scripts/adf.py scan` if Gitleaks is installed (it was not on the development machine).
 Scope: `scripts/adf.py`, `scripts/adf_coord.py`, `scripts/adf_secrets.py`, `agents/specs/*.json`, `adapters/`, `tests/`, `docs/` (especially `docs/trust-model.md`).
 
