@@ -1,6 +1,6 @@
 # Local install and rollback (macOS)
 
-Status: tested only against temporary directories (`tests/test_adf.py`). Global install into `~/.kiro/agents` has NOT been done and needs owner approval.
+Status: tested only against temporary directories (`tests/test_adf.py`, `tests/test_adf_round2.py`); not independently verified at the current commit (round 3 pending). Global install into `~/.kiro/agents` has NOT been done and needs owner approval.
 The installer touches only `adf-*.json`, `.adf-manifest` and `.adf-backup/` inside the destination.
 Exit codes: 0 ok, 1 problem or drift, 2 conflict (nothing written).
 
@@ -35,7 +35,7 @@ If the installer reports a conflict (an `adf-*.json` you edited or that it did n
 python3 scripts/adf.py rollback --dry-run
 python3 scripts/adf.py rollback
 ```
-This undoes the last install or sync: it removes files that install created and restores backed-up files from `~/.kiro/agents/.adf-backup/<stamp>/`. Run it again to undo the one before.
+This undoes the last install or sync: it removes files that install created and restores backed-up files from `~/.kiro/agents/.adf-backup/<stamp>/` after checking their hashes. It stops with exit 2 if you edited an affected file since the install (nothing is changed). Run it again to undo the one before. Do not use `--force` unless you accept that your edited copies are moved to `.adf-backup/rb-<stamp>/`.
 Manual fallback: `rm ~/.kiro/agents/adf-*.json ~/.kiro/agents/.adf-manifest`. Other agents (`kirocrew*.json`) are never touched.
 
 ## Codex
@@ -43,10 +43,23 @@ Manual fallback: `rm ~/.kiro/agents/adf-*.json ~/.kiro/agents/.adf-manifest`. Ot
 python3 scripts/adf.py install-codex --target <project> --dry-run
 python3 scripts/adf.py install-codex --target <project>
 ```
-If `<project>/AGENTS.md` exists and ADF did not generate it, the command refuses (exit 2). Use `--output AGENTS.adf.md` to write beside it, or `--force` (backs up to `AGENTS.md.bak-<stamp>`). Rollback: delete the generated file or restore the backup.
+The generated file carries the shared rules, the roles and every full role prompt. It lists the Kiro tool allowlists for information only: Codex does not enforce them. If `<project>/AGENTS.md` is a directory, symlink or other non-regular file, the command refuses (exit 2). If it exists and ADF did not generate it, the command refuses (exit 2). Use `--output AGENTS.adf.md` to write beside it, or `--force` (backs up to `AGENTS.md.bak-<stamp>`). Rollback: delete the generated file or restore the backup.
 Whether Codex reads `AGENTS.md` is documented by Kiro Crew but untested here: the Codex CLI is not installed.
 
+## Safety behaviour (tested in temp directories only)
+- Symlinks, FIFOs and directories at any managed name (specs, `.adf-manifest`, `.adf-backup`, backup stamp directories) are refused, never followed. The destination itself must not be a symlink.
+- One installer at a time per destination: a lock on the directory makes parallel runs wait (30 s) and then exit 1.
+- Each backup is stored with its SHA-256 in `.adf-manifest`. Rollback refuses (exit 1) if a backup does not match, even with `--force`.
+- Rollback refuses (exit 2) if you edited an affected file after the install. `--force` first saves your current copy in `.adf-backup/rb-<stamp>/`.
+- An invalid destination (a file, unwritable path) gives a one-line error, not a traceback.
+- Details and limits: `docs/trust-model.md`.
+
+## Secret scan
+`python3 scripts/adf.py scan` runs Gitleaks if it is already installed. It never installs it. Exit 0 clean, 1 findings or error, 3 Gitleaks not found (scan not run). Run it before you push. It has not been executed on the development machine.
+
 ## Known limits
-- Whether kiro-cli loads `adf-*` specs at runtime is untested.
-- The manifest is trusted. Deleting `.adf-manifest` makes every existing `adf-*` file a conflict.
-- Two installers running at once are not locked.
+- Whether kiro-cli loads `adf-*` specs, and whether `tools` / `allowedTools` are enforced, is untested at runtime.
+- The manifest and the hashes sit next to the files they protect. They catch accidents and corruption, not a local attacker with write access to the destination.
+- Parent directories of `--dest` are not checked for symlinks (macOS `/tmp` and `/var` are symlinks).
+- macOS and Linux only (`flock`, `dir_fd`). Not supported on Windows.
+- Deleting `.adf-manifest` makes every edited `adf-*` file a conflict, and rollback history is lost.

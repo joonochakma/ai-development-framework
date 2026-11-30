@@ -1,8 +1,11 @@
 # Review record 1
 
-- Reviewer: subagent session `6d8ce479cfdc3023` (agent kirocrew-research). It was started with no memory, lessons or project context, and was told to be adversarial. It did not write the code.
-- Same model family as the author, so this is a separate-session review, not a human one. The product owner ruled that a separate agent session qualifies.
-- Reviewed commit: `ed12b06`. Observed: 40 tests OK, `adf.py check` ok, `kirocrew agent validate` 0 problems.
+- Reviewer: kirocrew-research
+- Session: 6d8ce479cfdc3023
+- Reviewed commit: ed12b061b98728f87eb2831dd4e91b15e0ce78f8
+- Verdict: FAIL
+- Notes: the reviewer was a subagent (agent kirocrew-research) started with no memory, lessons or project context, and told to be adversarial. It did not write the code. It was briefed by the author's session, using the author's review package. It is the same model family as the author, so this is a separate-session review, not a human one. The product owner ruled that a separate agent session qualifies. Observed: 40 tests OK, `adf.py check` ok, `kirocrew agent validate` 0 problems.
+- Evidence limits: the transcript path below is local to one machine and is not in the repository. The header fields above are asserted by the author's session and cannot prove independence (see `docs/trust-model.md`).
 - Full transcript: `/Users/joonopohrchakma/.kiro/crew/subagents/6d8ce479cfdc3023/result.txt` (local to this machine).
 - Result: 3 blocking, 12 major, 4 minor findings. Every blocking and major finding was reproduced by the reviewer with commands.
 
@@ -40,3 +43,6 @@ Fixed in the commit after `ed12b06`, each with a regression test (`tests/test_ad
 
 ## Re-review
 The fixes were written by the author and have NOT been reviewed. A second separate-session review of the fix commit is needed before any requirement is called reviewed.
+
+## Later rounds
+Round 2 (commit `b2f979c`) is in `docs/review/review-record-2.md`. Its findings N1-N10 were remediated afterwards; the remediation awaits round 3 (a fresh session).

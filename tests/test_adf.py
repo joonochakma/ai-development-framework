@@ -2,7 +2,7 @@ import json, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-import adf
+import adf, adf_secrets
 
 
 def tree(d):
@@ -41,10 +41,11 @@ class Specs(unittest.TestCase):
     def test_no_secrets_in_repo(self):
         for p in ROOT.rglob("*"):
             if p.is_file() and ".git" not in p.parts and p.suffix in (".md", ".json", ".py"):
-                if p.name in ("adf.py", "adf_coord.py", "test_adf.py", "test_coord.py"):
+                if p.name in ("adf.py", "adf_coord.py", "adf_secrets.py", "test_adf.py", "test_coord.py"):
                     continue
                 for m in adf.SECRET_MARKERS:
                     self.assertNotIn(m, p.read_text(), str(p))
+                self.assertFalse(adf_secrets.find(p.read_text()), f"{p}: matches a redaction pattern")
 
 
 class Install(unittest.TestCase):

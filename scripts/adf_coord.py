@@ -1,23 +1,33 @@
 #!/usr/bin/env python3
 """ADF agent coordination: reservations, activity log, handover validation, resume check. Stdlib only.
+macOS/Linux only (flock, O_NOFOLLOW).
 
-State lives in --state (default <repo>/.adf-state, git-ignored). Task ids are opaque strings and
-`source` is free text, so any task provider (Trello later, files, issues) can feed it; no provider
-integration is implemented.
+State lives in --state (default <repo>/.adf-state, git-ignored, created mode 0700). Task ids are opaque
+strings and `source` is free text, so any task provider (Trello later, files, issues) can feed it; no
+provider integration is implemented.
+
+Ownership model (local, single OS user): `reserve` issues a random token and stores only its SHA-256.
+`renew` and `release` need the owner label AND that token (--token or env ADF_RESERVATION_TOKEN).
+`recover` only works on an EXPIRED reservation and issues a fresh token. This stops accidents and
+mislabelled agents. It does NOT authenticate people or machines: any process running as the same OS user
+can read or edit the state directory. Multi-user identity needs an authenticated central store (not built).
 
 Commands:
   reserve --task T --owner O [--branch B] [--worktree W] [--paths P ...] [--ttl SECONDS] [--source S]
-  renew --task T --owner O [--ttl SECONDS]
-  release --task T --owner O
+  renew --task T --owner O [--ttl SECONDS] [--token X]
+  release --task T --owner O [--token X]
   recover --task T --by O          take over an EXPIRED reservation (logged)
   list
   log --task T --agent A --status S [--repo R --branch B --commit C --tests X --review Y --note N]
-  validate-handover FILE
+  validate-handover FILE [--root DIR]
   resume-check --handover FILE --repo DIR [--run CMD]
-Exit codes: 0 ok, 1 invalid/mismatch, 2 conflict.
+Exit codes: 0 ok, 1 invalid/mismatch/error, 2 conflict.
 """
-import argparse, fcntl, json, os, posixpath, re, subprocess, sys, time
+import argparse, fcntl, hashlib, hmac, json, math, os, posixpath, re, secrets, stat, subprocess, sys, tempfile, time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import adf_secrets
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TTL = 4 * 3600
@@ -25,56 +35,120 @@ STATUSES = ("in progress", "implemented", "reviewed", "merged", "deployed")
 HANDOVER_FIELDS = ["Task ID / reservation owner", "Repository / branch / commit", "Working tree status",
                    "Scope and acceptance criteria", "Changes and decisions", "Commands and actual results",
                    "Independent review evidence", "Blockers and next action", "Usage metrics", "Status"]
-SECRET_PATTERNS = [re.compile(p) for p in (
-    r"AKIA[0-9A-Z]{16}", r"ghp_[A-Za-z0-9]{20,}", r"xox[bap]-[A-Za-z0-9-]{10,}",
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}",
-    r"github_pat_[A-Za-z0-9_]{20,}", r"glpat-[A-Za-z0-9_-]{16,}", r"sk-[A-Za-z0-9_-]{16,}",
-    r"(?i)(?<![A-Za-z])(password|passwd|secret|secret_access_key|token|api[_-]?key)\s*[=:]\s*\S{6,}")]
+SECRET_PATTERNS = adf_secrets.PATTERNS  # best-effort redaction only; NOT a substitute for a secret scanner
 NO_RESULTS = re.compile(r"(?i)^\W*(none|n\.?/?a\.?|nothing|pending|tbd|not (yet )?(run|performed|done|started)|unavailable|-)?\W*$")
 EVIDENCE_RE = re.compile(r"^reviewer=(?P<reviewer>\S+)\s+session=(?P<session>\S+)\s+record=(?P<record>\S+)$")
+# Review records may only live here, one file per round, and must carry the four header fields below.
+REVIEW_RECORD_RE = re.compile(r"docs/review/review-record(?:-[A-Za-z0-9._-]{1,60})?\.md")
+RECORD_FIELD_RE = re.compile(r"^- (Reviewer|Session|Reviewed commit|Verdict): *(.*?) *$", re.M)
+VERDICTS = ("PASS", "PASS WITH CONDITIONS", "FAIL")
+HASH_RE = re.compile(r"[0-9a-f]{64}")
+TASK_RE = re.compile(r"[A-Za-z0-9._-]{1,80}")
+TOKEN_ENV = "ADF_RESERVATION_TOKEN"
+INDEPENDENCE_NOTE = ("note: structured evidence checks format, identity strings, commit and verdict only. It cannot prove the "
+                     "reviewer ran in a separate session or that the record is honest; a human must confirm that.")
 
 
 def redact(s):
-    for p in SECRET_PATTERNS:
-        s = p.sub("[REDACTED]", s)
-    return s
+    return adf_secrets.redact(s)
+
+
+def _sha(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def _ensure_private_dir(p):
+    """Create (mode 0700) or verify a state directory: real directory, ours, not group/world-writable."""
+    p = Path(p)
+    if p.is_symlink():
+        raise ValueError(f"state path {p} is a symlink; refusing")
+    os.makedirs(p, mode=0o700, exist_ok=True)
+    st = os.lstat(p)
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(f"state path {p} is not a directory")
+    if st.st_uid != os.getuid():
+        raise ValueError(f"state dir {p} is owned by another user; refusing")
+    if st.st_mode & 0o022:
+        raise ValueError(f"state dir {p} is group/world-writable; run chmod 700 on it")
+
+
+def _read_nofollow(path, limit=262144):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError("not a regular file")
+        return f.read(limit)
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def valid_reservation(task, r):
+    """Schema check applied to every reservation file before it is trusted."""
+    if not isinstance(r, dict) or r.get("task") != task:
+        return False
+    opt_str = lambda k: r.get(k) is None or isinstance(r.get(k), str)
+    return (isinstance(r.get("owner"), str) and bool(r["owner"]) and _num(r.get("created")) and _num(r.get("expires"))
+            and isinstance(r.get("token_hash"), str) and bool(HASH_RE.fullmatch(r["token_hash"]))
+            and opt_str("branch") and opt_str("worktree") and isinstance(r.get("source", ""), str)
+            and isinstance(r.get("paths"), list) and all(isinstance(x, str) for x in r["paths"])
+            and (r.get("recovered_from") is None or isinstance(r["recovered_from"], str))
+            and (r.get("recovered_at") is None or _num(r["recovered_at"])))
 
 
 class Store:
     def __init__(self, state=None, now=time.time):
         self.dir = Path(state) if state else ROOT / ".adf-state"
+        _ensure_private_dir(self.dir)
         self.res = self.dir / "reservations"
-        self.res.mkdir(parents=True, exist_ok=True)
+        _ensure_private_dir(self.res)
         self.now = now
         self.logf = self.dir / "activity.jsonl"
+        self.last_token = None  # set by reserve/recover; shown once, never stored in clear
 
     def _lock(self):
-        f = open(self.dir / ".lock", "a")
+        f = os.fdopen(os.open(self.dir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+")
         fcntl.flock(f, fcntl.LOCK_EX)
         return f
 
     def _path(self, task):
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", task) or task.startswith("."):
+        if not TASK_RE.fullmatch(task) or task.startswith("."):
             raise ValueError(f"invalid task id: {task!r}")
         return self.res / f"{task}.json"
+
+    @staticmethod
+    def _corrupt(task):
+        return {"task": task, "corrupt": True, "expires": 0, "created": 0, "owner": "?", "paths": [], "branch": None,
+                "worktree": None, "token_hash": ""}
 
     def _all(self):
         out = {}
         for p in self.res.glob("*.json"):
+            task = p.stem
+            if not TASK_RE.fullmatch(task) or task.startswith("."):
+                continue
             try:
-                r = json.loads(p.read_text())
-                if not isinstance(r, dict):
-                    raise ValueError
-                out[p.stem] = r
-            except ValueError:
-                out[p.stem] = {"task": p.stem, "corrupt": True, "expires": 0, "owner": "?", "paths": [], "branch": None}
+                r = json.loads(_read_nofollow(p).decode())
+                if not valid_reservation(task, r):
+                    raise ValueError("schema")
+                out[task] = r
+            except (ValueError, OSError):  # bad JSON, bad schema, symlink, non-file: treated as corrupt and expired
+                out[task] = self._corrupt(task)
         return out
 
     def _write(self, task, r):
-        tmp = self.res / f".{task}.tmp"
-        with open(tmp, "w") as f:
-            f.write(json.dumps(r, indent=2)); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, self._path(task))  # atomic
+        fd, tmp = tempfile.mkstemp(dir=self.res, prefix=".", suffix=".tmp")  # unique, O_EXCL, mode 0600
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(r, indent=2)); f.flush(); os.fsync(f.fileno())
+            os.replace(tmp, self._path(task))  # atomic; replaces a symlink, never follows it
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def expired(self, r):
         return r.get("expires", 0) <= self.now()
@@ -109,10 +183,16 @@ class Store:
                 return f"paths overlap with {t} ({r.get('owner')})"
         return None
 
+    def _issue_token(self):
+        self.last_token = secrets.token_hex(16)
+        return _sha(self.last_token)
+
     def reserve(self, task, owner, branch=None, worktree=None, paths=(), ttl=DEFAULT_TTL, source=""):
-        p = self._path(task)
+        self._path(task)
         paths = self.norm_paths(paths)
-        if ttl <= 0:
+        if not owner or not owner.strip():
+            raise ValueError("owner must not be empty")
+        if not _num(ttl) or ttl <= 0:
             raise ValueError("ttl must be > 0")
         lock = self._lock()
         try:
@@ -126,24 +206,29 @@ class Store:
                 return False, why
             now = self.now()
             self._write(task, {"task": task, "owner": owner, "branch": branch, "worktree": worktree,
-                               "paths": list(paths), "source": source, "created": now, "expires": now + ttl})
+                               "paths": list(paths), "source": source, "created": now, "expires": now + ttl,
+                               "token_hash": self._issue_token()})
             self._log({"event": "reserve", "task": task, "agent": owner, "branch": branch})
             return True, "reserved"
         finally:
             lock.close()
 
-    def _mine(self, task, owner):
+    def _mine(self, task, owner, token):
         r = self._all().get(task)
         if r is None:
             return None, "no such reservation"
         if r["owner"] != owner:
             return None, f"held by {r['owner']}"
+        if not token or not r["token_hash"] or not hmac.compare_digest(_sha(token), r["token_hash"]):
+            return None, "ownership not verified: missing or wrong reservation token"
         return r, ""
 
-    def renew(self, task, owner, ttl=DEFAULT_TTL):
+    def renew(self, task, owner, ttl=DEFAULT_TTL, token=None):
+        if not _num(ttl) or ttl <= 0:
+            raise ValueError("ttl must be > 0")
         lock = self._lock()
         try:
-            r, err = self._mine(task, owner)
+            r, err = self._mine(task, owner, token)
             if not r:
                 return False, err
             if self.expired(r):
@@ -154,10 +239,10 @@ class Store:
         finally:
             lock.close()
 
-    def release(self, task, owner):
+    def release(self, task, owner, token=None):
         lock = self._lock()
         try:
-            r, err = self._mine(task, owner)
+            r, err = self._mine(task, owner, token)
             if not r:
                 return False, err
             self._path(task).unlink()
@@ -167,7 +252,9 @@ class Store:
             lock.close()
 
     def recover(self, task, by):
-        """Take over an expired reservation. Previous owner and the takeover are logged."""
+        """Take over an expired reservation. Previous owner and the takeover are logged. Active ones are never taken."""
+        if not by or not by.strip():
+            raise ValueError("--by must not be empty")
         lock = self._lock()
         try:
             r = self._all().get(task)
@@ -180,7 +267,10 @@ class Store:
             if why:
                 return False, f"cannot recover: {why}"
             now = self.now()
-            r.update(owner=by, expires=now + DEFAULT_TTL, recovered_from=prev, recovered_at=now)
+            r.pop("corrupt", None)
+            r.update(owner=by, created=r.get("created", now) or now, expires=now + DEFAULT_TTL, recovered_from=prev,
+                     recovered_at=now, token_hash=self._issue_token())
+            r.setdefault("source", "")
             self._write(task, r)
             self._log({"event": "recover", "task": task, "agent": by, "note": f"from {prev}"})
             return True, f"recovered from {prev}; verify with resume-check before continuing"
@@ -188,13 +278,16 @@ class Store:
             lock.close()
 
     def list(self):
-        return [dict(r, state="expired" if self.expired(r) else "active") for r in self._all().values()]
+        return [{k: v for k, v in dict(r, state="expired" if self.expired(r) else "active").items() if k != "token_hash"}
+                for r in self._all().values()]
 
     def _log(self, rec):
         rec = {"ts": self.now(), **{k: redact(str(v)) if isinstance(v, str) else v for k, v in rec.items()}}
-        with open(self.logf, "a") as f:
+        fd = os.open(self.logf, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             f.write(json.dumps(rec, sort_keys=True) + "\n")
+            f.flush(); os.fsync(f.fileno())
 
     def log(self, task, agent, status, **kw):
         if status not in STATUSES:
@@ -206,7 +299,7 @@ class Store:
         if not self.logf.exists():
             return []
         out = []
-        for l in self.logf.read_text().splitlines():
+        for l in _read_nofollow(self.logf, 1 << 30).decode(errors="replace").splitlines():
             try:
                 out.append(json.loads(l))
             except ValueError:
@@ -231,9 +324,55 @@ def parse_handover(text):
     return out, dups
 
 
+def read_review_record(root, rel):
+    """Load a review record. Returns (fields, errors). The path must match REVIEW_RECORD_RE (inside docs/review/,
+    no traversal), every component must be a real directory/file (no symlinks), and the file must carry
+    Reviewer, Session, Reviewed commit and Verdict fields exactly once."""
+    if not REVIEW_RECORD_RE.fullmatch(rel):
+        return None, [f"review record must be docs/review/review-record[-name].md, got {rel!r}"]
+    cur = Path(root).resolve()
+    parts = rel.split("/")
+    for i, part in enumerate(parts):
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except OSError:
+            return None, [f"review record not found: {rel}"]
+        if stat.S_ISLNK(st.st_mode):
+            return None, [f"review record path contains a symlink: {part}"]
+        if i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
+            return None, [f"review record path component is not a directory: {part}"]
+        if i == len(parts) - 1 and not stat.S_ISREG(st.st_mode):
+            return None, [f"review record is not a regular file: {rel}"]
+    try:
+        text = _read_nofollow(cur).decode()
+    except (OSError, UnicodeDecodeError) as e:
+        return None, [f"review record unreadable: {e}"]
+    fields, errs = {}, []
+    for k, v in RECORD_FIELD_RE.findall(text):
+        if k in fields:
+            errs.append(f"review record repeats field: {k}")
+        fields[k] = v
+    for k in ("Reviewer", "Session", "Reviewed commit", "Verdict"):
+        if not fields.get(k):
+            errs.append(f"review record missing field: {k}")
+    if fields.get("Verdict") and fields["Verdict"] not in VERDICTS:
+        errs.append(f"review record verdict must be one of {VERDICTS}: {fields['Verdict']!r}")
+    if fields.get("Reviewed commit") and not re.fullmatch(r"[0-9a-f]{7,40}", fields["Reviewed commit"]):
+        errs.append(f"review record commit is not a hex hash: {fields['Reviewed commit']!r}")
+    return fields, errs
+
+
+def _handover_commit(f):
+    parts = [x.strip() for x in f.get("Repository / branch / commit", "").split(" / ")]
+    c = parts[-1].split()[0] if parts and parts[-1] else ""
+    return c if re.fullmatch(r"[0-9a-f]{7,40}", c) else None
+
+
 def validate_handover(text, root=None):
-    """Independent review evidence must be `reviewer=<id> session=<id> record=<path>`; reviewer must differ
-    from the task owner; with `root`, the record file must exist."""
+    """Independent review evidence must be `reviewer=<id> session=<id> record=<path>` where the record is a
+    file under docs/review/ whose Reviewer, Session, Reviewed commit and Verdict fields match. `root` is
+    required for reviewed/merged/deployed. This is a structural check; it cannot prove independence."""
     errs = []
     f, dups = parse_handover(text)
     for d in dups:
@@ -243,10 +382,8 @@ def validate_handover(text, root=None):
             errs.append(f"missing field: {field}")
         elif not f[field]:
             errs.append(f"empty field: {field}")
-    for p in SECRET_PATTERNS:
-        if p.search(text):
-            errs.append("possible secret in handover")
-            break
+    if adf_secrets.find(text):
+        errs.append("possible secret in handover")
     st = f.get("Status", "").lower()
     if st:
         m = re.match(r"(in progress|implemented|reviewed|merged|deployed)\b", st)
@@ -262,8 +399,25 @@ def validate_handover(text, root=None):
                     owner = f.get("Task ID / reservation owner", "").split(" / ")[-1].strip().lower()
                     if ev["reviewer"].lower() == owner or ev["session"].lower() == owner:
                         errs.append("reviewer must differ from the task owner")
-                    if root is not None and not (Path(root) / ev["record"]).is_file():
-                        errs.append(f"review record not found: {ev['record']}")
+                    if root is None:
+                        errs.append("cannot verify the review record without a repository root")
+                    else:
+                        rec, rerrs = read_review_record(root, ev["record"])
+                        errs += rerrs
+                        if rec and not rerrs:
+                            if rec["Reviewer"] != ev["reviewer"]:
+                                errs.append(f"record reviewer {rec['Reviewer']!r} does not match evidence {ev['reviewer']!r}")
+                            if rec["Session"] != ev["session"]:
+                                errs.append(f"record session {rec['Session']!r} does not match evidence {ev['session']!r}")
+                            if rec["Reviewer"].lower() == owner or rec["Session"].lower() == owner:
+                                errs.append("record reviewer must differ from the task owner")
+                            hc, rc_ = _handover_commit(f), rec["Reviewed commit"]
+                            if not hc:
+                                errs.append("handover has no commit hash to compare with the reviewed commit")
+                            elif not (hc.startswith(rc_) or rc_.startswith(hc)):
+                                errs.append(f"reviewed commit {rc_} is not the handover commit {hc}")
+                            if rec["Verdict"] == "FAIL":
+                                errs.append("review verdict is FAIL; status cannot be reviewed")
             if first == "implemented" and NO_RESULTS.match(f.get("Commands and actual results", "")):
                 errs.append("status 'implemented' requires actual command results")
     return errs
@@ -331,8 +485,8 @@ def main(argv=None):
     p.add_argument("--task", required=True); p.add_argument("--owner", required=True)
     p.add_argument("--branch"); p.add_argument("--worktree"); p.add_argument("--paths", nargs="*", default=[])
     p.add_argument("--ttl", type=int, default=DEFAULT_TTL); p.add_argument("--source", default="")
-    p = sub.add_parser("renew"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--ttl", type=int, default=DEFAULT_TTL)
-    p = sub.add_parser("release"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True)
+    p = sub.add_parser("renew"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--ttl", type=int, default=DEFAULT_TTL); p.add_argument("--token")
+    p = sub.add_parser("release"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--token")
     p = sub.add_parser("recover"); p.add_argument("--task", required=True); p.add_argument("--by", required=True)
     sub.add_parser("list")
     p = sub.add_parser("log")
@@ -345,22 +499,35 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "validate-handover":
-            errs = validate_handover(a.file.read_text(), a.root)
+            text = a.file.read_text()
+            errs = validate_handover(text, a.root)
             print("\n".join(errs) if errs else "ok")
+            if not errs and EVIDENCE_RE.match(parse_handover(text)[0].get("Independent review evidence", "")):
+                print(INDEPENDENCE_NOTE)
             return 1 if errs else 0
         if a.cmd == "resume-check":
             ok, find = resume_check(a.handover.read_text(), a.repo, a.run)
             print("\n".join(find)); print("ok" if ok else "NOT SAFE TO RESUME")
             return 0 if ok else 1
         s = Store(a.state)
+        token = getattr(a, "token", None) or os.environ.get(TOKEN_ENV)
         if a.cmd == "reserve":
             ok, m = s.reserve(a.task, a.owner, a.branch, a.worktree, a.paths, a.ttl, a.source)
+            if ok:
+                print(m)
+                print(f"token: {s.last_token}")
+                print(f"(shown once; keep it secret; pass it as --token or env {TOKEN_ENV} to renew/release)")
+                return 0
         elif a.cmd == "renew":
-            ok, m = s.renew(a.task, a.owner, a.ttl)
+            ok, m = s.renew(a.task, a.owner, a.ttl, token)
         elif a.cmd == "release":
-            ok, m = s.release(a.task, a.owner)
+            ok, m = s.release(a.task, a.owner, token)
         elif a.cmd == "recover":
             ok, m = s.recover(a.task, a.by)
+            if ok:
+                print(m)
+                print(f"token: {s.last_token}")
+                return 0
         elif a.cmd == "list":
             for r in s.list():
                 print(json.dumps(r, sort_keys=True))
@@ -370,7 +537,7 @@ def main(argv=None):
             return 0
         print(m)
         return 0 if ok else 2
-    except ValueError as e:
+    except (ValueError, OSError) as e:
         print(f"error: {e}")
         return 1
 
