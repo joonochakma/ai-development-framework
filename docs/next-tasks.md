@@ -14,5 +14,10 @@ Approved scope: Phases A, B, C and the round-2 remediation (done in the latest c
 | 8 | Central, authenticated, cross-machine reservation and log store (real multi-user identity) | D24, D33 | Owner picks the store |
 | 9 | Test `adf-*` specs under kiro-cli on a scratch install, including `allowedTools` enforcement | B10, D20 | Owner approves install |
 | 10 | Install Codex CLI and test `AGENTS.md` pickup | Codex compat | Owner |
+| 11 | Owner probe: `adf-reviewer` calls `load_resource` with `tool::fs_write` and `tool::execute_bash`; observe `adf-documentation` and `adf-project-manager` once each (`docs/pilot/live-validation-2026-12-01.md` section 2) | B10, D48 | Owner runs it in the dashboard |
+| 12 | Gateway restart validation with `docs/pilot/restart-validation.sh` (pre, restart, post, diff) | D20 | Owner restarts when no chat runs |
+| 13 | Global install of the 8 specs per `docs/global-install-plan.md`, then repeat the live tests | D20, D23 | Owner approves install |
+| 14 | WBM pilot per `docs/wbm-integration-plan.md`, phase by phase | D23, D48 | Owner approves per phase and per repo |
+| 15 | PM delegation: add spawn tools to `adf-project-manager`, add the delegation protocol, scratch test per `docs/pm-delegation.md` | D2, D22, D23 | Needs #13; spec change needs approval and a new review |
 
 Out of scope: provider auto-switching (D28), Ollama (D29), model routing (D31), deployments, spend. Windows is unsupported.

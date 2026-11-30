@@ -8,9 +8,10 @@ All reviews and review-like steps here are agent sessions of the same model fami
 | Category | Items |
 |---|---|
 | **Verified** | Project-scoped install (dry run, install without `--force`, idempotent re-install, `status`, `kirocrew agent validate` 0 problems); global `~/.kiro/agents` unchanged (contents hash `e7bac250...` before and after); Kiro Crew's own roster function discovers all 8 agents with `scope: project` when the project directory is the repository; coordination tooling end to end in a disposable repo (reservation with token, duplicate and overlapping claims refused, token-less release refused, activity log, handover validation with a separate-session review record, forged record and wrong commit rejected, release, resume-check in a separate session). |
-| **Partial** | Role separation: offline projection (pilot of 2026-11-30) shows read-only roles receive only read tools, but no live `adf-*` session ran. Separate-session review and resume: done by `kirocrew-research` subagents given the reviewer role text, not by the `adf-reviewer` agent itself. |
+| **Partial** | Role separation: offline projection (pilot of 2026-11-30) shows read-only roles receive only read tools, and the live reviewer, architect and product analyst reported exactly those (see Live results); no write was attempted from a read-only role, so enforcement is inferred. Separate-session review and resume: done by `kirocrew-research` subagents given the reviewer role text, not by the `adf-reviewer` agent itself. |
 | **Unsupported here** | Starting a project-scoped `adf-*` agent from this agent session: `spawn_run` lists user-level agents only (`agent 'adf-reviewer' not found`), and its `cwd` must be under `~/workspace*` (refused for this repository's path). `kirocrew chat --agent ...` from this session fails: the macOS sandbox cannot nest inside the sandbox this session already runs in. |
-| **Untested** | Live invocation of each `adf-*` agent; whether each receives its role prompt at runtime; read-only enforcement for architect, reviewer and product analyst in a live session; writer approval prompts in Normal mode; persistence across a gateway restart; the agents being listed in the dashboard picker; Codex reading `AGENTS.md`. |
+| **Live results (added 2026-12-01)** | The owner ran the agents in the dashboard (project set to this repo, Normal mode); details in `docs/pilot/live-validation-2026-12-01.md`. Observed in the transcript for 6 of 8 agents (`adf-reviewer`, `-qa`, `-architect`, `-product-analyst`, `-devops`, `-developer`): selected with `/agent`, each named its role from its prompt. The 3 review roles listed only read tools and no shell or write tool (their own report). `adf-qa` wrote two disposable files in `/tmp`; a third write was rejected by the owner and `/tmp/adf-denied-test.txt` does not exist (verified). `adf-documentation` and `adf-project-manager` are owner-reported only. |
+| **Untested** | Whether a read-only role can widen its tools through `load_resource` (`tool::fs_write`; probe prepared); runs of `adf-documentation` and `adf-project-manager` seen in a transcript; whether write 2 of `adf-qa` was prompted; persistence across a gateway restart (script and baseline prepared, not run); the agents being listed in the dashboard picker; delegation from the project manager; Codex reading `AGENTS.md`. |
 
 ## Stage 1: installation
 | Step | Result |
@@ -28,7 +29,7 @@ All reviews and review-like steps here are agent sessions of the same model fami
 | Test | Result | Category |
 |---|---|---|
 | Discovery | `kiro_crew.agent_discovery_parts.agent_roster.list_agents(project_dir=<repo>)` (Kiro Crew's own function, read-only, bundled Python) returned 22 agents including all 8 `adf-*`, each `scope: project`. With the workspace root, or no project, as the project: 0 `adf-*`. So the agents are visible only to a session whose project directory is this repository. `kirocrew agent list` (no project) does not list them. | Verified (offline) |
-| Invoke each agent | Not possible from this session (see Unsupported). | Untested |
+| Invoke each agent | Not possible from the authoring session (see Unsupported). Done later by the owner in the dashboard: 6 of 8 in the transcript, 2 owner-reported (Stage 4). | Partial |
 | Role instructions received | Not observable without a live session. Installed bytes equal the repo specs; the offline KAS projection carries each full prompt (pilot of 2026-11-30). | Partial |
 | Read-only restriction (architect, reviewer, product analyst) | No live test. Offline projection mounts only read tools for these roles. Runtime enforcement unknown. | Partial |
 | Writer permissions with approval prompts | No live test. `allowedTools` is not projected into KAS permissions, so prompting depends on the session's approval mode. | Untested |
@@ -56,12 +57,16 @@ The `adf-*` agents could not be started from here, so the role steps were execut
 
 Activity log: 6 events (reserve, PM, developer, QA, documentation, release); the token string does not appear in it.
 
+## Stage 4: live dashboard validation (2026-11-30 evening, recorded 2026-12-01)
+The owner ran the live tests listed under "How you can run the live tests". Result, evidence classes, the deferred-tool boundary investigation, the prepared restart validation and the remaining gaps are in `docs/pilot/live-validation-2026-12-01.md`. Plans prepared from it, none executed: `docs/global-install-plan.md`, `docs/wbm-integration-plan.md`, `docs/pm-delegation.md`.
+
 ## Readiness for WBM integration
-**Not yet.** Recommended before any WBM work:
-1. Run the six live dashboard tests above (they need you: agent selection with a project set and approval answers). This is the main gap: no `adf-*` agent has ever run.
-2. If read-only roles turn out to have write access at runtime, stop and fix the specs before WBM.
-3. Decide how WBM sessions will see the agents: project scope means installing into each WBM repo's `.kiro/agents` (a WBM change, needs your approval), or a global install.
-4. Keep the open Low findings R4-01 to R4-04 in mind; they do not block a pilot.
+**Not yet, but closer.** Recommended before any WBM work:
+1. ~~Run the live dashboard tests~~ done for 6 of 8 agents by transcript; observe `adf-documentation` and `adf-project-manager`; run the `load_resource` probe on `adf-reviewer` (`docs/pilot/live-validation-2026-12-01.md` section 2).
+2. If a read-only role can load a write tool, stop and fix the specs (contingency in that file) before WBM.
+3. Run the restart validation (`docs/pilot/restart-validation.sh`) when no chat is running.
+4. Decide how WBM sessions will see the agents: global install (`docs/global-install-plan.md`) or a project install per repo (a WBM change, needs your approval). See `docs/wbm-integration-plan.md`.
+5. Keep the open Low findings R4-01 to R4-04 in mind; they do not block a pilot.
 
 ## Restrictions honoured
 No global install, no WBM changes, no PRs, no merges, no gateway restart. Spend: two short subagents (0.40 and 0.30 credits).
