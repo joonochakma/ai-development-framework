@@ -57,7 +57,7 @@ Whether Codex reads `AGENTS.md` is documented by Kiro Crew but untested here: th
 - Details and limits: `docs/trust-model.md`.
 
 ## Secret scan
-`python3 scripts/adf.py scan` runs Gitleaks if it is already installed. It never installs it. Exit 0 clean, 1 findings or error, 3 Gitleaks not found (scan not run). Run it before you push. It has not been executed on the development machine.
+`python3 scripts/adf.py scan` runs Gitleaks if it is already installed. It never installs it. Exit 0 clean, 1 findings or error, 3 Gitleaks not found (scan not run). Run it before you push, with `PYTHONDONTWRITEBYTECODE=1` or after deleting `__pycache__` folders (compiled test strings match). It was run once with Gitleaks 8.30.1 and found nothing (`docs/pilot/scratch-pilot-2026-11-30.md`).
 
 ## Pilot conditions and open Low findings (round 4)
 - Do not close the terminal or kill the process during an install. Only Ctrl-C is undone automatically. After SIGTERM, SIGHUP, SIGKILL or power loss a forced install can leave an edited file overwritten with no manifest entry; the original is in the newest `.adf-backup/<stamp>/` folder. Compare it with the file, restore by hand, then re-run (R4-02).
