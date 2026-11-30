@@ -16,7 +16,7 @@ Commands:
   resume-check --handover FILE --repo DIR [--run CMD]
 Exit codes: 0 ok, 1 invalid/mismatch, 2 conflict.
 """
-import argparse, fcntl, json, os, re, subprocess, sys, time
+import argparse, fcntl, json, os, posixpath, re, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,9 +28,10 @@ HANDOVER_FIELDS = ["Task ID / reservation owner", "Repository / branch / commit"
 SECRET_PATTERNS = [re.compile(p) for p in (
     r"AKIA[0-9A-Z]{16}", r"ghp_[A-Za-z0-9]{20,}", r"xox[bap]-[A-Za-z0-9-]{10,}",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}",
-    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S{6,}")]
-NO_EVIDENCE = re.compile(r"(?i)^\s*(none|n/?a|pending|not performed|tbd|-|)\s*\.?\s*$|pending|not (yet )?(performed|done)|^none")
-SELF = re.compile(r"(?i)self[- ]review|author")
+    r"github_pat_[A-Za-z0-9_]{20,}", r"glpat-[A-Za-z0-9_-]{16,}", r"sk-[A-Za-z0-9_-]{16,}",
+    r"(?i)(?<![A-Za-z])(password|passwd|secret|secret_access_key|token|api[_-]?key)\s*[=:]\s*\S{6,}")]
+NO_RESULTS = re.compile(r"(?i)^\W*(none|n\.?/?a\.?|nothing|pending|tbd|not (yet )?(run|performed|done|started)|unavailable|-)?\W*$")
+EVIDENCE_RE = re.compile(r"^reviewer=(?P<reviewer>\S+)\s+session=(?P<session>\S+)\s+record=(?P<record>\S+)$")
 
 
 def redact(s):
@@ -61,30 +62,58 @@ class Store:
         out = {}
         for p in self.res.glob("*.json"):
             try:
-                out[p.stem] = json.loads(p.read_text())
+                r = json.loads(p.read_text())
+                if not isinstance(r, dict):
+                    raise ValueError
+                out[p.stem] = r
             except ValueError:
-                out[p.stem] = {"corrupt": True, "expires": 0, "owner": "?", "paths": [], "branch": None}
+                out[p.stem] = {"task": p.stem, "corrupt": True, "expires": 0, "owner": "?", "paths": [], "branch": None}
         return out
 
     def _write(self, task, r):
         tmp = self.res / f".{task}.tmp"
-        tmp.write_text(json.dumps(r, indent=2))
+        with open(tmp, "w") as f:
+            f.write(json.dumps(r, indent=2)); f.flush(); os.fsync(f.fileno())
         os.replace(tmp, self._path(task))  # atomic
 
     def expired(self, r):
         return r.get("expires", 0) <= self.now()
 
     @staticmethod
+    def norm_paths(paths):
+        out = []
+        for x in paths:
+            n = posixpath.normpath(x.strip()) if x and x.strip() else ""
+            if n in ("", ".") or n.startswith("/") or n == ".." or n.startswith("../"):
+                raise ValueError(f"invalid path (empty, absolute or outside repo): {x!r}")
+            out.append(n)
+        return out
+
+    @staticmethod
     def _overlap(a, b):
         for x in a:
             for y in b:
-                x, y = x.rstrip("/"), y.rstrip("/")
                 if x == y or x.startswith(y + "/") or y.startswith(x + "/"):
                     return True
         return False
 
+    def _conflict(self, allr, skip, branch, worktree, paths):
+        for t, r in allr.items():
+            if t == skip or self.expired(r):
+                continue
+            if branch and r.get("branch") == branch:
+                return f"branch {branch} in use by {t}"
+            if worktree and r.get("worktree") == worktree:
+                return f"worktree {worktree} in use by {t}"
+            if paths and self._overlap(paths, r.get("paths", [])):
+                return f"paths overlap with {t} ({r.get('owner')})"
+        return None
+
     def reserve(self, task, owner, branch=None, worktree=None, paths=(), ttl=DEFAULT_TTL, source=""):
         p = self._path(task)
+        paths = self.norm_paths(paths)
+        if ttl <= 0:
+            raise ValueError("ttl must be > 0")
         lock = self._lock()
         try:
             allr = self._all()
@@ -92,15 +121,9 @@ class Store:
                 cur = allr[task]
                 why = "expired; use recover" if self.expired(cur) else f"held by {cur['owner']}"
                 return False, f"task {task} already reserved ({why})"
-            for t, r in allr.items():
-                if self.expired(r):
-                    continue
-                if branch and r.get("branch") == branch:
-                    return False, f"branch {branch} in use by {t}"
-                if worktree and r.get("worktree") == worktree:
-                    return False, f"worktree {worktree} in use by {t}"
-                if paths and self._overlap(paths, r.get("paths", [])):
-                    return False, f"paths overlap with {t} ({r['owner']})"
+            why = self._conflict(allr, task, branch, worktree, paths)
+            if why:
+                return False, why
             now = self.now()
             self._write(task, {"task": task, "owner": owner, "branch": branch, "worktree": worktree,
                                "paths": list(paths), "source": source, "created": now, "expires": now + ttl})
@@ -153,9 +176,9 @@ class Store:
             if not self.expired(r):
                 return False, f"not expired (held by {r['owner']})"
             prev = r["owner"]
-            for t, o in self._all().items():
-                if t != task and not self.expired(o) and self._overlap(r.get("paths", []), o.get("paths", [])):
-                    return False, f"paths now overlap with {t}"
+            why = self._conflict(self._all(), task, r.get("branch"), r.get("worktree"), r.get("paths", []))
+            if why:
+                return False, f"cannot recover: {why}"
             now = self.now()
             r.update(owner=by, expires=now + DEFAULT_TTL, recovered_from=prev, recovered_at=now)
             self._write(task, r)
@@ -182,27 +205,39 @@ class Store:
     def read_log(self):
         if not self.logf.exists():
             return []
-        return [json.loads(l) for l in self.logf.read_text().splitlines() if l.strip()]
+        out = []
+        for l in self.logf.read_text().splitlines():
+            try:
+                out.append(json.loads(l))
+            except ValueError:
+                pass  # tolerate a partial trailing line from a crash
+        return out
 
 
 def parse_handover(text):
-    """Return {field: value} for '- Field: value' lines (indented continuation lines joined). First 'Status' line wins last-section rule: the last Status wins."""
-    out, cur = {}, None
+    """Return ({field: value}, [duplicate field names]) from '- Field: value' lines (indented lines continue the value)."""
+    out, dups, cur = {}, [], None
     for line in text.splitlines():
         m = re.match(r"^-\s+([^:]+?)(?:\s*\([^)]*\))?:\s*(.*)$", line)
         if m:
             cur = m.group(1).strip()
+            if cur in out:
+                dups.append(cur)
             out[cur] = m.group(2).strip()
         elif cur and line.startswith("  ") and line.strip():
             out[cur] += " " + line.strip()
         else:
             cur = None
-    return out
+    return out, dups
 
 
-def validate_handover(text):
+def validate_handover(text, root=None):
+    """Independent review evidence must be `reviewer=<id> session=<id> record=<path>`; reviewer must differ
+    from the task owner; with `root`, the record file must exist."""
     errs = []
-    f = parse_handover(text)
+    f, dups = parse_handover(text)
+    for d in dups:
+        errs.append(f"duplicate field: {d}")
     for field in HANDOVER_FIELDS:
         if field not in f:
             errs.append(f"missing field: {field}")
@@ -214,15 +249,23 @@ def validate_handover(text):
             break
     st = f.get("Status", "").lower()
     if st:
-        first = next((s for s in STATUSES if st.startswith(s)), None)
-        if not first:
+        m = re.match(r"(in progress|implemented|reviewed|merged|deployed)\b", st)
+        if not m:
             errs.append(f"status must start with one of {STATUSES}: {f['Status']!r}")
-        elif first in ("reviewed", "merged", "deployed"):
-            ev = f.get("Independent review evidence", "")
-            if NO_EVIDENCE.search(ev) or SELF.search(ev):
-                errs.append(f"status '{first}' requires independent review evidence (not self-review)")
-        if first == "implemented" and not f.get("Commands and actual results", "").strip():
-            errs.append("status 'implemented' requires test/command results")
+        else:
+            first = m.group(1)
+            if first in ("reviewed", "merged", "deployed"):
+                ev = EVIDENCE_RE.match(f.get("Independent review evidence", ""))
+                if not ev:
+                    errs.append(f"status '{first}' requires evidence 'reviewer=<id> session=<id> record=<path>'")
+                else:
+                    owner = f.get("Task ID / reservation owner", "").split(" / ")[-1].strip().lower()
+                    if ev["reviewer"].lower() == owner or ev["session"].lower() == owner:
+                        errs.append("reviewer must differ from the task owner")
+                    if root is not None and not (Path(root) / ev["record"]).is_file():
+                        errs.append(f"review record not found: {ev['record']}")
+            if first == "implemented" and NO_RESULTS.match(f.get("Commands and actual results", "")):
+                errs.append("status 'implemented' requires actual command results")
     return errs
 
 
@@ -231,25 +274,29 @@ def _git(repo, *a):
     return r.returncode, r.stdout.strip()
 
 
-def resume_check(handover_text, repo, run=None):
+def resume_check(handover_text, repo, run=None, timeout=600):
     """Compare handover claims with the repository. Returns (ok, findings)."""
-    f = parse_handover(handover_text)
+    f, _ = parse_handover(handover_text)
     find, ok = [], True
-    loc = f.get("Repository / branch / commit", "")
-    parts = [x.strip() for x in loc.split(" / ")]
+    parts = [x.strip() for x in f.get("Repository / branch / commit", "").split(" / ")]
     branch = parts[-2] if len(parts) >= 3 else None
     commit = parts[-1].split()[0] if parts and parts[-1] else None
     rc, cur = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     if rc != 0:
         return False, ["not a git repository"]
-    if branch and branch != cur:
+    if cur == "HEAD":
+        ok = False; find.append("detached HEAD")
+    if not branch:
+        ok = False; find.append("handover has no parseable branch")
+    elif branch != cur:
         ok = False; find.append(f"branch mismatch: handover {branch}, repo {cur}")
     else:
         find.append(f"branch ok: {cur}")
     if commit and re.fullmatch(r"[0-9a-f]{7,40}", commit):
         rc, _ = _git(repo, "merge-base", "--is-ancestor", commit, "HEAD")
         if rc == 0:
-            find.append(f"commit {commit} is in HEAD")
+            rc2, n = _git(repo, "rev-list", "--count", f"{commit}..HEAD")
+            find.append(f"commit {commit} is in HEAD; {n} commit(s) since handover" + ("" if n == "0" else " (review them)"))
         else:
             ok = False; find.append(f"commit {commit} not in HEAD")
     else:
@@ -259,11 +306,18 @@ def resume_check(handover_text, repo, run=None):
         ok = False; find.append("working tree not clean")
     else:
         find.append("working tree clean")
-    if run:
-        r = subprocess.run(run, shell=True, cwd=repo, capture_output=True, text=True)
-        if r.returncode:
-            ok = False
-        find.append(f"tests command exit {r.returncode}: {run}")
+    if run and ok:
+        try:
+            r = subprocess.run(run, shell=True, cwd=repo, capture_output=True, text=True, timeout=timeout)  # operator-supplied command
+            if r.returncode:
+                ok = False
+            find.append(f"tests command exit {r.returncode}: {run}")
+            tail = (r.stdout + r.stderr).strip().splitlines()[-5:]
+            find.extend("  | " + l for l in tail)
+        except subprocess.TimeoutExpired:
+            ok = False; find.append(f"tests command timed out after {timeout}s")
+    elif run:
+        find.append("tests not run: earlier checks failed")
     else:
         find.append("tests not run (no --run)")
     return ok, find
@@ -285,13 +339,13 @@ def main(argv=None):
     p.add_argument("--task", required=True); p.add_argument("--agent", required=True); p.add_argument("--status", required=True)
     for k in ("repo", "branch", "commit", "tests", "review", "note"):
         p.add_argument(f"--{k}")
-    sub.add_parser("validate-handover").add_argument("file", type=Path)
+    p = sub.add_parser("validate-handover"); p.add_argument("file", type=Path); p.add_argument("--root", type=Path, default=Path.cwd())
     p = sub.add_parser("resume-check")
     p.add_argument("--handover", type=Path, required=True); p.add_argument("--repo", type=Path, required=True); p.add_argument("--run")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "validate-handover":
-            errs = validate_handover(a.file.read_text())
+            errs = validate_handover(a.file.read_text(), a.root)
             print("\n".join(errs) if errs else "ok")
             return 1 if errs else 0
         if a.cmd == "resume-check":

@@ -24,6 +24,7 @@ class Specs(unittest.TestCase):
             if d["name"] in adf.READ_ONLY_ROLES:
                 seen.add(d["name"])
                 self.assertEqual(adf.effective_capabilities(d), set(), d["name"])
+                self.assertLessEqual(set(d["tools"]), adf.READ_TOOLS)
         self.assertEqual(seen, adf.READ_ONLY_ROLES)
 
     def test_capability_detection(self):
@@ -106,7 +107,9 @@ class Install(unittest.TestCase):
     def test_sync_prunes_only_own_stale(self):
         adf.main(["install-kiro", "--dest", str(self.d)])
         (self.d / "adf-stale.json").write_text("{}")  # foreign, not in manifest
-        self.assertEqual(adf.main(["sync-kiro", "--dest", str(self.d)]), 2)
+        self.assertEqual(adf.main(["sync-kiro", "--dest", str(self.d)]), 0)  # foreign file reported, not pruned
+        self.assertTrue((self.d / "adf-stale.json").exists())
+        self.assertEqual(adf.main(["sync-kiro", "--dest", str(self.d), "--force"]), 0)  # --force never prunes foreign
         self.assertTrue((self.d / "adf-stale.json").exists())
         m = _m(self.d); m["installed"]["adf-old.json"] = adf.sha(b"{}")
         (self.d / MANI).write_text(json.dumps(m)); (self.d / "adf-old.json").write_text("{}")
@@ -134,6 +137,112 @@ MANI = adf.MANIFEST
 
 def _m(d):
     return json.loads((Path(d) / MANI).read_text())
+
+
+class Hardening(unittest.TestCase):
+    """Regression tests for findings F1-F8 of the separate-session review (commit ed12b06)."""
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.r = Path(self.t.name)
+        self.d = self.r / "w" / "agents"; self.d.mkdir(parents=True)
+
+    def tearDown(self): self.t.cleanup()
+
+    def _man(self, fn):
+        m = _m(self.d); fn(m); (self.d / MANI).write_text(json.dumps(m))
+
+    def test_f1_tampered_manifest_cannot_escape(self):
+        adf.main(["install-kiro", "--dest", str(self.d)])
+        victim = self.r / "w" / "important.txt"; victim.write_text("keep")
+        self._man(lambda m: m["history"][-1].update(created=["../important.txt"]))
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 1)
+        self.assertEqual(victim.read_text(), "keep")
+        for bad in (["/etc/x.json"], ["a/b.json"], ["adf-x.json/../../y"]):
+            self._man(lambda m: m["history"][-1].update(created=bad))
+            self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 1)
+        self._man(lambda m: m["history"][-1].update(created=[], stamp="../../x"))
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 1)
+
+    def test_f1_corrupt_manifest_is_clean_error(self):
+        adf.main(["install-kiro", "--dest", str(self.d)])
+        (self.d / MANI).write_text("{nope")
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 1)
+        self.assertEqual(adf.main(["install-kiro", "--dest", str(self.d)]), 1)
+
+    def test_f2_symlinks_never_followed(self):
+        out = self.r / "outside.json"
+        (self.d / "adf-architect.json").symlink_to(out)  # dangling
+        for extra in ([], ["--force"]):
+            self.assertEqual(adf.main(["install-kiro", "--dest", str(self.d)] + extra), 2)
+        self.assertFalse(out.exists())
+        victim = self.r / "victim.txt"; victim.write_text("keep")
+        (self.d / "adf-architect.json").unlink(); (self.d / "adf-qa.json").symlink_to(victim)
+        self.assertEqual(adf.main(["install-kiro", "--dest", str(self.d), "--force"]), 2)
+        self.assertEqual(victim.read_text(), "keep")
+        link = self.r / "linkdest"; link.symlink_to(self.d)
+        self.assertEqual(adf.main(["install-kiro", "--dest", str(link)]), 2)
+
+    def test_f4_force_sync_with_foreign_adf_file(self):
+        (self.d / "adf-custom.json").write_text("{}")
+        self.assertEqual(adf.main(["sync-kiro", "--dest", str(self.d), "--force"]), 0)
+        self.assertEqual((self.d / "adf-custom.json").read_text(), "{}")
+
+    def test_f5_failed_install_is_undone(self):
+        import os
+        (self.d / "adf-qa.json").write_text("mine"); os.chmod(self.d / "adf-qa.json", 0o444)
+        os.chmod(self.d, 0o555)
+        try:
+            self.assertEqual(adf.main(["install-kiro", "--dest", str(self.d), "--force"]), 1)
+        finally:
+            os.chmod(self.d, 0o755)
+        self.assertEqual([p.name for p in self.d.glob("adf-*.json")], ["adf-qa.json"])
+        self.assertEqual((self.d / "adf-qa.json").read_text(), "mine")
+
+    def test_f5_rollback_with_missing_backup_changes_nothing(self):
+        import shutil
+        (self.d / "adf-qa.json").write_text("mine")
+        adf.main(["install-kiro", "--dest", str(self.d), "--force"])
+        shutil.rmtree(self.d / adf.BACKUPS)
+        before = tree(self.d)
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 1)
+        self.assertEqual(tree(self.d), before)
+        self.assertEqual(len(_m(self.d)["history"]), 1)
+
+    def test_f5_multi_step_rollback(self):
+        adf.main(["install-kiro", "--dest", str(self.d)])
+        (self.d / "adf-qa.json").unlink(); (self.d / MANI).write_text(json.dumps(
+            {**_m(self.d), "installed": {k: v for k, v in _m(self.d)["installed"].items() if k != "adf-qa.json"}}))
+        adf.main(["install-kiro", "--dest", str(self.d)])
+        self.assertEqual(len(_m(self.d)["history"]), 2)
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 0)
+        self.assertEqual(len(list(self.d.glob("adf-*.json"))), 7)
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 0)
+        self.assertEqual(list(self.d.glob("adf-*.json")), [])
+
+    def test_f6_rollback_keeps_user_edits(self):
+        adf.main(["install-kiro", "--dest", str(self.d)])
+        (self.d / "adf-qa.json").write_text("edited")
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d)]), 2)
+        self.assertEqual((self.d / "adf-qa.json").read_text(), "edited")
+        self.assertEqual(adf.main(["rollback", "--dest", str(self.d), "--force"]), 0)
+
+    def test_f7_codex_symlink_and_backup_clobber(self):
+        t = self.r / "proj"; t.mkdir()
+        out = self.r / "outside.md"
+        (t / "AGENTS.md").symlink_to(out)
+        self.assertEqual(adf.main(["install-codex", "--target", str(t)]), 2)
+        self.assertEqual(adf.main(["install-codex", "--target", str(t), "--force"]), 2)
+        self.assertFalse(out.exists())
+        (t / "AGENTS.md").unlink()
+        (t / "AGENTS.md").write_text("A")
+        adf.main(["install-codex", "--target", str(t), "--force"])
+        (t / "AGENTS.md").write_text("B")
+        adf.main(["install-codex", "--target", str(t), "--force"])
+        self.assertEqual(sorted(p.read_text() for p in t.glob("AGENTS.md.bak-*")), ["A", "B"])
+
+    def test_f8_allowlist_rejects_unknown_tools(self):
+        for tool in ("use_aws", "delegate", "subagent", "FS_WRITE", "fs_write ", "builtin/fs_write", "knowledge"):
+            self.assertTrue(adf.effective_capabilities({"tools": ["fs_read", tool]}), tool)
+            self.assertTrue(adf.effective_capabilities({"tools": ["fs_read"], "allowedTools": [tool]}), tool)
 
 
 class Codex(unittest.TestCase):

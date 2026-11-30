@@ -61,7 +61,7 @@ class Reservations(unittest.TestCase):
         self.assertFalse(self.s.renew("A", "x")[0])    # expired cannot be renewed
         self.assertTrue(self.s.reserve("B", "y", branch="b1", paths=["p"])[0])  # expired holds no branch/paths
         ok, m = self.s.recover("A", "z")
-        self.assertFalse(ok); self.assertIn("overlap", m)
+        self.assertFalse(ok); self.assertIn("cannot recover", m)
 
     def test_recover_logged(self):
         self.s.reserve("A", "x", ttl=10); self.clk.t += 11
@@ -87,6 +87,40 @@ class Reservations(unittest.TestCase):
         (Path(self.t.name) / "reservations" / "A.json").write_text("{not json")
         self.assertFalse(self.s.reserve("A", "x")[0])
         self.assertTrue(self.s.reserve("B", "x")[0])
+
+
+class ReservationHardening(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.clk = Clock(); self.s = c.Store(self.t.name, now=self.clk)
+
+    def tearDown(self): self.t.cleanup()
+
+    def test_f9_recover_checks_branch_and_worktree(self):
+        self.s.reserve("A", "x", branch="main", worktree="/w", ttl=10); self.clk.t += 11
+        self.assertTrue(self.s.reserve("B", "y", branch="main")[0])
+        ok, m = self.s.recover("A", "z"); self.assertFalse(ok); self.assertIn("branch", m)
+        self.s.release("B", "y")
+        self.assertTrue(self.s.reserve("C", "y", worktree="/w")[0])
+        ok, m = self.s.recover("A", "z"); self.assertFalse(ok); self.assertIn("worktree", m)
+
+    def test_f10_paths_normalised(self):
+        self.s.reserve("A", "x", paths=["src/a"])
+        for p in ("./src/a", "src//a/../a", "src/a/"):
+            self.assertFalse(self.s.reserve("B", "y", paths=[p])[0], p)
+        for bad in ("", "/abs", "..", "../x", "."):
+            with self.assertRaises(ValueError): self.s.reserve("B", "y", paths=[bad])
+
+    def test_f16_bad_ttl_and_non_dict_file(self):
+        for ttl in (0, -5):
+            with self.assertRaises(ValueError): self.s.reserve("A", "x", ttl=ttl)
+        (Path(self.t.name) / "reservations" / "Z.json").write_text("[]")
+        self.assertTrue(self.s.reserve("B", "x")[0])
+        self.assertFalse(self.s.reserve("Z", "x")[0])
+
+    def test_f19_partial_log_line_tolerated(self):
+        self.s.log("A", "dev", "in progress")
+        with open(self.s.logf, "a") as f: f.write('{"ts": 1, "ev')
+        self.assertEqual(len(self.s.read_log()), 1)
 
 
 class Log(unittest.TestCase):
@@ -140,11 +174,40 @@ class Handover(unittest.TestCase):
 
     def test_bad_status(self): self.assertTrue(self.v(st="done"))
 
-    def test_reviewed_needs_independent_evidence(self):
-        for rev in ("none", "pending", "Self-review by author", "", "n/a"):
-            self.assertTrue(any("independent" in e for e in self.v(st="reviewed", rev=rev)), rev)
-        self.assertEqual(self.v(st="reviewed", rev="separate session abc, findings in review-record.md"), [])
+    def test_reviewed_needs_structured_independent_evidence(self):
+        for rev in ("none", "pending", "Self-review by author", "", "n/a", "ok", "yes", "LGTM", "reviewed by me", "N.A.",
+                    "nothing", "independent review: not started", "not reviewed", "no independent review", "unavailable",
+                    "the developer agent checked it"):
+            self.assertTrue(any("requires evidence" in e for e in self.v(st="reviewed", rev=rev)), rev)
+        good = "reviewer=sess-rev1 session=6d8ce479 record=docs/review/review-record.md"
+        self.assertEqual(self.v(st="reviewed", rev=good), [])
         self.assertTrue(self.v(st="merged", rev="none"))
+        # reviewer equal to the owner is rejected
+        self.assertTrue(any("differ" in e for e in self.v(st="reviewed", rev="reviewer=dev session=s record=r.md")))
+
+    def test_review_record_must_exist(self):
+        good = "reviewer=rev session=s1 record=docs/x.md"
+        with tempfile.TemporaryDirectory() as t:
+            txt = GOOD.format(st="reviewed", rev=good, commit="abc1234")
+            self.assertTrue(any("not found" in e for e in c.validate_handover(txt, t)))
+            (Path(t) / "docs").mkdir(); (Path(t) / "docs/x.md").write_text("r")
+            self.assertEqual(c.validate_handover(txt, t), [])
+
+    def test_duplicate_field_rejected(self):
+        txt = GOOD.format(st="implemented", rev="x", commit="abc1234") + "- Independent review evidence: approved by R2\n"
+        self.assertIn("duplicate field: Independent review evidence", c.validate_handover(txt))
+
+    def test_status_word_boundary_and_weak_results(self):
+        self.assertTrue(self.v(st="reviewedXYZ garbage"))
+        for res in ("none", "not run", "N/A", "pending"):
+            t = GOOD.format(st="implemented", rev="x", commit="abc1234").replace("tests pass", res)
+            self.assertTrue(any("actual command results" in e for e in c.validate_handover(t)), res)
+        t = GOOD.format(st="implemented", rev="x", commit="abc1234").replace("- Independent review evidence: x", "- Independent review evidence: reviewer=Bob (authored by Alice) session=s record=r")
+        self.assertEqual(c.validate_handover(t), [])
+
+    def test_redaction_patterns(self):
+        for s in ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY", "sk-proj-abcdefghijklmnop1234", "glpat-abcdefghijklmnop12", "github_pat_" + "A" * 24):
+            self.assertIn("[REDACTED]", c.redact(s), s)
 
     def test_secret_detected(self):
         t = GOOD.format(st="implemented", rev="x", commit="abc1234") + "\npassword=hunter22222\n"
@@ -183,6 +246,25 @@ class Resume(unittest.TestCase):
         self.assertFalse(c.resume_check(self.h(branch="other"), d)[0])
         self.assertFalse(c.resume_check(self.h(commit="deadbee"), d)[0])
         self.assertFalse(c.resume_check(self.h(), d, run="false")[0])
+
+    def test_f11_unparseable_branch_and_detached(self):
+        d = self.t.name
+        h = GOOD.format(st="implemented", rev="x", commit=self.c1).replace("repo / feature/x / " + self.c1, "main / " + self.c1)
+        ok, f = c.resume_check(h, d)
+        self.assertFalse(ok); self.assertIn("handover has no parseable branch", f)
+        git(d, "checkout", "-q", "--detach")
+        ok, f = c.resume_check(self.h(branch="HEAD"), d)
+        self.assertFalse(ok); self.assertIn("detached HEAD", f)
+
+    def test_head_ahead_reports_count(self):
+        d = self.t.name
+        (Path(d) / "f").write_text("2"); git(d, "commit", "-qam", "2")
+        ok, f = c.resume_check(self.h(), d)
+        self.assertTrue(ok); self.assertTrue(any("1 commit(s) since handover" in x for x in f))
+
+    def test_run_timeout(self):
+        ok, f = c.resume_check(self.h(), self.t.name, run="sleep 5", timeout=1)
+        self.assertFalse(ok); self.assertTrue(any("timed out" in x for x in f))
 
     def test_head_ahead_of_handover_is_ok_and_not_a_repo(self):
         d = self.t.name
