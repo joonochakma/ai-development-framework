@@ -1,19 +1,18 @@
-# Proposed next tasks: automated agent coordination
+# Next tasks for automated agent coordination
 
-These are **proposals**. None is approved. Each needs owner approval before work starts (policy: scope additions need human approval).
+Approved scope: Phases A, B, C (done or in progress; see handover). Items below are NOT approved and need the owner.
 
-| # | Task | Covers | Depends on | Notes |
-|---|---|---|---|---|
-| 1 | Independent review of current branch and fixes to findings | D49, D50 | A reviewer who is not the author | First. Blocks claims of completion. |
-| 2 | Confirm D1–D20 numbering with owner | D1–D20 | Owner | Traceability is incomplete without it. |
-| 3 | Installer hardening: `--dry-run`, backup, no silent overwrite, path checks, more tests | D38, D46 | 1 | Findings from review sections 2–3. |
-| 4 | Task reservation file and lock, plus worktree helper script | D24, B6 | 3 | Local file first. A central store is a later decision. |
-| 5 | Handover lint: required fields, status vocabulary, no secrets | D21, D32, D50 | none | Small, testable. |
-| 6 | Activity log schema and writer with redaction | D33, D25 | 5 | Append-only file in repo or a separate repo; owner decides. |
-| 7 | Resume checker: verify branch, commit, tree, tests vs handover | D21, D32 | 5 | |
-| 8 | Protected-branch and no-merge guard (git hook script) | B3 | none | |
-| 9 | Daily report generator from log | D35 | 6 | Schedule and channel pending owner; no cron without approval. |
-| 10 | Validate Kiro subagent orchestration with `adf-*` specs on a scratch install | B10 | Owner approves install | Needed before claiming auto-orchestration. |
-| 11 | Install Codex CLI and test `AGENTS.md` pickup | Codex compat | Owner | Needed before any Codex-native work. |
+| # | Task | Covers | Needs |
+|---|---|---|---|
+| 1 | Fix blocking findings from the separate-session review | D9, D49 | Review record |
+| 2 | Lock the installer against concurrent runs | D20 | none |
+| 3 | Validate Trello access and capabilities, then define a task-provider interface | D1, D11 | Owner provides access |
+| 4 | Worktree helper (`git worktree add` bound to a reservation) | D13, D24 | none |
+| 5 | Protected-branch and no-merge guard (git hook) | D6, D8, D16 | none |
+| 6 | Project-policy file (PR on/off, environments, limits) read by tools | D7, D15 | Owner |
+| 7 | Daily report generator from the activity log | D18, D35 | Schedule and channel from owner |
+| 8 | Central, cross-machine reservation and log store | D24, D33 | Owner picks the store |
+| 9 | Test `adf-*` specs under kiro-cli on a scratch install | B10, D20 | Owner approves install |
+| 10 | Install Codex CLI and test `AGENTS.md` pickup | Codex compat | Owner |
 
-Out of scope until approved: provider auto-switching (D28), Ollama (D29), model routing (D31), deployments, AWS spend.
+Out of scope: provider auto-switching (D28), Ollama (D29), model routing (D31), deployments, spend.

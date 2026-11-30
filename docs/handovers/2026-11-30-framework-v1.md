@@ -1,20 +1,11 @@
-# Handover
-- Task ID / reservation owner: framework-v1 / Kiro Crew
-- Repository / branch / commit: ai-development-framework / feature/framework-v1 / see git log
-- Working tree status: committed and pushed
-- Scope and acceptance criteria: 8 Kiro agent specs, Codex AGENTS.md adapter, install/sync script, tests
-- Changes and decisions: specs in agents/specs (adf-*); scripts/adf.py (stdlib); adapters documented. Only fields from Kiro Crew docs used.
-- Commands and actual results: `kirocrew agent validate agents/specs` -> 0 problems; `python3 -m unittest discover tests` -> pass; `adf.py check` -> ok
-- Independent review evidence: none. Status: pending review.
-- Blockers and next action: Codex CLI not installed, so Codex-native config is unverified. Need reviewer; confirm whether the 50 requirements (D1-D50) are the policies/ files. No separate list of 50 was found.
-- Usage metrics: unknown
-- Status: implemented, not reviewed, not merged, not deployed
-
-## Update 2: traceability and review prep
-- Added: `docs/requirements-traceability.md`, `docs/review/review-package.md`, `docs/install-rollback-macos.md`, `docs/next-tasks.md`.
-- Result: no requirement marked complete. D21–D50: Documented 3, Partial 12, Not started 15. D1–D20 unmapped (policy file has 10 unnumbered bullets); owner must confirm numbering.
-- Tests: unchanged, 6 pass. No global install done. `~/.kiro/agents` untouched.
-- Independent review: NOT performed. Review package is ready for a non-author reviewer.
-- Known script gaps (in review package): no dry-run, no backup, install-codex overwrites AGENTS.md.
-- Next action: owner picks from `docs/next-tasks.md` (proposed, unapproved).
-- Status: implemented (docs), not reviewed, not merged, not deployed.
+# Handover: framework-v1
+- Task ID / reservation owner: framework-v1 / Kiro Crew (author session)
+- Repository / branch / commit: ai-development-framework / feature/framework-v1 / b84c90b
+- Working tree status: clean at the commit above; later commits only add docs and review records
+- Scope and acceptance criteria: Phases A, B, C approved by the product owner 2026-11-30. D7 off by default and off for this project. Trello (D1, D11) unverified, no Trello code. No global install, no WBM changes, no PRs, no merges, no spend.
+- Changes and decisions: Phase A: read-only roles lost execute_bash; effective-capability check in scripts/adf.py; install has dry-run, backup, conflict detection (exit 2), manifest, rollback; install-codex never overwrites a non-ADF AGENTS.md. Phase B: scripts/adf_coord.py with reservations (flock, atomic, branch/worktree/path conflicts, expiry, logged recovery), activity log with redaction, handover validator, resume check. D1-D20 numbering adopted; docs/requirements-traceability.md rebuilt.
+- Commands and actual results: python3 -m unittest discover tests -> 40 tests OK. python3 scripts/adf.py check -> ok. kirocrew agent validate agents/specs -> 0 problems. All install tests use temp dirs; ~/.kiro/agents untouched.
+- Independent review evidence: none yet. A separate reviewer session is being run in Phase C; see docs/review/ for the record when it exists.
+- Blockers and next action: Codex CLI not installed, so Codex-native behaviour is untested. Trello access unverified. Next: record reviewer findings, fix blocking ones, update this handover.
+- Usage metrics (unknown if unavailable): unknown
+- Status (in progress / implemented / reviewed / merged / deployed): implemented, not reviewed

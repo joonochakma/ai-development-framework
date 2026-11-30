@@ -53,7 +53,7 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 |---|---|---|---|---|---|
 | D36 | Scan dependencies/changes for vulnerabilities | Not started | none | None | Pick scanner per repo. |
 | D37 | Scan for secrets; never commit | Partial | `scripts/adf.py check` (4 markers), `scripts/adf_coord.py` (regex redaction/handover scan) | `test_no_secrets_in_repo`, Log and Handover secret tests | Real secret scanner and pre-commit hook. |
-| D38 | Tests for new functionality | Partial | `tests/` | 58 tests (see counts) | Coverage not measured. |
+| D38 | Tests for new functionality | Partial | `tests/` | 40 tests (`tests/`) | Coverage not measured. |
 | D39 | API compatibility checks; breaking changes need approval | Not started | none | None | Per-repo contract tests. |
 | D40 | Review AWS cost estimates | Not started | `agents/specs/adf-devops.json` (role) | None | Cost review checklist. |
 | D41 | Update architecture diagrams on boundary change | Not started | none | None | Diagram location and trigger. |
@@ -66,3 +66,7 @@ Test evidence is from `python3 -m unittest discover tests`. Manual: `kirocrew ag
 | D48 | Privacy and tenant-isolation review with negative authorisation tests | Partial | `adf-reviewer`, `adf-qa` role text | None | Review checklist; negative-authorisation tests belong in project repos. |
 | D49 | Agents may challenge with evidence; block until resolved | Partial | `adf-reviewer.json`; handover validator rejects `reviewed` without independent evidence | `test_reviewed_needs_independent_evidence` | Findings log format. |
 | D50 | Require real test and review evidence; distinguish states | Partial | `scripts/adf_coord.py validate-handover`, `templates/handover.md` | `tests/test_coord.py` Handover | Wire into workflow. No independent review has completed yet. |
+
+## Counts (computed from the tables, 50 rows)
+Implemented (unreviewed) 4 (D12, D20, D21, D32). Partial 18 (incl. D11 docs part). Documented 12. Not started 14. Blocked 1 (D1; D11 Trello part also blocked).
+Test totals: 40 tests, all pass (`tests/test_adf.py`, `tests/test_coord.py`).
