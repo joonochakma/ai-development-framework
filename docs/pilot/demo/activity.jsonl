@@ -1,0 +1,6 @@
+{"agent": "adf-developer", "branch": "feature/demo-1", "event": "reserve", "task": "DEMO-1", "ts": 1796034357.136292}
+{"agent": "adf-project-manager", "event": "activity", "note": "assigned to adf-developer", "status": "in progress", "task": "DEMO-1", "ts": 1796034357.2884579}
+{"agent": "adf-developer", "branch": "feature/demo-1", "commit": "a70ead8", "event": "activity", "status": "implemented", "task": "DEMO-1", "tests": "3 unit tests written", "ts": 1796034357.423543}
+{"agent": "adf-qa", "commit": "a70ead8", "event": "activity", "status": "implemented", "task": "DEMO-1", "tests": "Ran 3 tests in 0.000s  OK ", "ts": 1796034357.642345}
+{"agent": "adf-documentation", "commit": "a70ead8", "event": "activity", "note": "handover docs/handovers/DEMO-1.md", "review": "reviewer=demo-reviewer-session session=e526550f26a81ab4", "status": "reviewed", "task": "DEMO-1", "ts": 1796034459.8273091}
+{"agent": "adf-developer", "event": "release", "task": "DEMO-1", "ts": 1796034459.878447}

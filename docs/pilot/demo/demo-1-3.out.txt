@@ -1,0 +1,24 @@
+=== 1. project manager assigns DEMO-1
+rc=0
+reserved
+(shown once; keep it secret; pass it as --token or env ADF_RESERVATION_TOKEN to renew/release)
+token captured (length 32), not printed
+--- duplicate reservation attempt by another agent
+task DEMO-1 already reserved (held by adf-developer)
+rc=2
+paths overlap with DEMO-1 (adf-developer)
+overlapping paths rc=2
+log-rc=0
+=== 2. developer implements on feature/demo-1
+log-rc=0
+renewed
+renew with token rc=0
+ownership not verified: missing or wrong reservation token
+release without token rc=2 (expected 2)
+=== 3. qa validates
+Ran 3 tests in 0.000s
+
+OK
+log-rc=0
+a70ead8 DEMO-1: add slugify helper and tests
+9312d80 demo: init

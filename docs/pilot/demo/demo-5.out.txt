@@ -1,0 +1,26 @@
+=== validate handover (status reviewed, record in repo)
+ok
+note: structured evidence checks format, identity strings, commit and verdict only. It cannot prove the reviewer ran in a separate session or that the record is honest; a human must confirm that.
+rc=0
+=== negative: forged record path and wrong commit
+review record must be docs/review/review-record[-name].md, got '/etc/hosts'
+forged path rc=1
+reviewed commit a70ead8028b5335297c41889c83e2da45ab1131b is not the handover commit 9312d80
+wrong commit rc=1
+log-rc=0
+=== release reservation with the owner's token
+released
+rc=0
+list rc=0 (empty = released)
+=== activity log (redacted fields, token never logged)
+reserve adf-developer 
+activity adf-project-manager in progress
+activity adf-developer implemented
+activity adf-qa implemented
+activity adf-documentation reviewed
+release adf-developer 
+0
+60120b9 DEMO-1: handover
+a1de78d DEMO-1: add separate-session review record
+a70ead8 DEMO-1: add slugify helper and tests
+9312d80 demo: init
