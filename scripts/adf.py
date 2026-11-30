@@ -27,7 +27,7 @@ import adf_secrets
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "agents" / "specs"
 # Fields listed in Kiro Crew docs/agent-spec-fields.md (shipped with KiroCrew.app; not runtime-tested).
-ALLOWED = {"name", "description", "prompt", "tools", "allowedTools", "model", "mcpServers", "includeMcpJson"}
+ALLOWED = {"name", "description", "prompt", "tools", "allowedTools", "excludedTools", "model", "mcpServers", "includeMcpJson"}
 REQUIRED_PATHS = ["AGENTS.md", "policies", "agents/roles.md", "workflows/development.md", "templates/handover.md"]
 SECRET_MARKERS = ("AKIA", "BEGIN PRIVATE KEY", "ghp_", "xoxb-")
 # Read-only roles may hold only READ_TOOLS; everything else is treated as able to change state because
@@ -53,6 +53,57 @@ def sha(b):
 
 
 READ_TOOLS = {"fs_read", "grep", "glob"}
+
+# Delegation boundary. Kiro Crew adds its own servers (kirocrew-core, which carries the spawn tools, and kirocrew-cron) to a
+# user-level custom spec that has a non-empty `tools` list, unless `excludedTools` names `@<server>` or `@<server>/*`
+# (acp/default_crew_servers.py, Kiro Crew 0.13.1). So a global install would hand every role the spawn tools. Only the project
+# manager may delegate, and only through these three tools. It is granted per tool, which makes Crew skip the whole-server grant.
+DELEGATOR = "adf-project-manager"
+CREW_SERVERS = ("kirocrew-core", "kirocrew-cron")
+SPAWN_GRANTS = {"@kirocrew-core/spawn_run", "@kirocrew-core/spawn_sub_agents", "@kirocrew-core/spawn_status"}
+WILDCARDS = {"*", "@*", "@builtin"}
+
+
+def _names_crew(entry):
+    """True when a tool entry can reach a Crew server: a wildcard, or anything naming `@kirocrew...` in any case."""
+    e = entry.strip().lower()
+    return e in WILDCARDS or e.startswith("@kirocrew") or "kirocrew-" in e
+
+
+def boundary_errors(spec):
+    """Role permission boundary, judged from declared fields. Returns a list of problems (empty = ok).
+    Rules: no wildcard grants and no hand-declared kirocrew servers in any role; only the delegator names crew tools, exactly
+    SPAWN_GRANTS; every other role opts out of both crew servers; the delegator opts out of kirocrew-cron; spawn tools are
+    never auto-approved through `allowedTools`."""
+    errs = []
+    name = spec.get("name")
+    lists = {k: spec.get(k, []) for k in ("tools", "allowedTools", "excludedTools")}
+    if not all(isinstance(v, list) and all(isinstance(t, str) for t in v) for v in lists.values()):
+        return [f"{name}: tools/allowedTools/excludedTools must be lists of strings"]
+    tools, allowed, excluded = lists["tools"], lists["allowedTools"], lists["excludedTools"]
+    for t in tools + allowed:
+        if t.strip().lower() in WILDCARDS:
+            errs.append(f"{name}: wildcard grant {t!r} not allowed")
+    servers = spec.get("mcpServers")
+    if isinstance(servers, dict) and any("kirocrew" in str(k).lower() for k in servers):
+        errs.append(f"{name}: hand-declared kirocrew server in mcpServers (Crew skips its opt-out for a declared server)")
+    crew_in_tools = {t for t in tools if _names_crew(t) and t.strip().lower() not in WILDCARDS}
+    if name == DELEGATOR:
+        if crew_in_tools != SPAWN_GRANTS:
+            errs.append(f"{name}: crew tools must be exactly {sorted(SPAWN_GRANTS)}, got {sorted(crew_in_tools)}")
+        if "@kirocrew-cron" not in excluded:
+            errs.append(f"{name}: excludedTools must contain '@kirocrew-cron'")
+        if "@kirocrew-core" in excluded or any(e.startswith("@kirocrew-core/") for e in excluded):
+            errs.append(f"{name}: excludedTools must not remove its delegation tools")
+        if any(_names_crew(t) for t in allowed):
+            errs.append(f"{name}: spawn tools must not be in allowedTools (each spawn needs approval)")
+    else:
+        if crew_in_tools:
+            errs.append(f"{name}: only {DELEGATOR} may name crew tools, got {sorted(crew_in_tools)}")
+        for srv in CREW_SERVERS:
+            if f"@{srv}" not in excluded:
+                errs.append(f"{name}: excludedTools must contain '@{srv}'")
+    return errs
 
 
 def effective_capabilities(spec):
@@ -98,12 +149,13 @@ def check():
                 errs.append(f"{f.name}: unknown field {k}")
         if not isinstance(d.get("prompt"), str) or not d["prompt"]:
             errs.append(f"{f.name}: prompt required")
-        lists = [d.get("tools", []), d.get("allowedTools", [])]
+        lists = [d.get("tools", []), d.get("allowedTools", []), d.get("excludedTools", [])]
         if not all(isinstance(x, list) and all(isinstance(t, str) for t in x) for x in lists):
-            errs.append(f"{f.name}: tools/allowedTools must be lists of strings")
+            errs.append(f"{f.name}: tools/allowedTools/excludedTools must be lists of strings")
             continue
         if not set(d.get("allowedTools", [])) <= set(d.get("tools", [])):
             errs.append(f"{f.name}: allowedTools not a subset of tools")
+        errs.extend(boundary_errors(d))
         if d.get("name") in READ_ONLY_ROLES and effective_capabilities(d):
             errs.append(f"{f.name}: read-only role has write-capable access {sorted(effective_capabilities(d))}")
         if any(m in text for m in SECRET_MARKERS) or adf_secrets.find(text):

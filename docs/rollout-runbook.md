@@ -120,7 +120,7 @@ Do not run `rm ~/.kiro/agents/adf-*.json`. After any rollback, restart the gatew
 Stop at: a `conflict`, any changed `kirocrew-*` file, a read-only role that loads a write or spawn tool, or an approval prompt that behaves differently from Normal mode.
 
 ## 4. Minimal plan: spawn tools only for `adf-project-manager`
-This is the smallest change that makes section 3 safe and enables delegation. It changes agent specs and the check tool, so it needs its own approval, a branch, tests and an independent review before it is called done. Nothing in this section was implemented.
+This is the smallest change that makes section 3 safe and enables delegation. **Implemented 2026-12-01 on `feature/framework-v1` (owner approval given), unreviewed until a fresh-session review is recorded in `docs/review/`.** Results of the offline check against Kiro Crew's own helper: `docs/pilot/verify_default_servers.before.txt` (all 8 roles would get both servers) and `.after.txt` (7 roles get none; the PM gets `kirocrew-core` with only its three spawn grants). Review package: `docs/review/review-package-boundary.md`.
 
 Spec changes (`agents/specs/adf-*.json`):
 | Spec | Change |
@@ -129,7 +129,7 @@ Spec changes (`agents/specs/adf-*.json`):
 | `adf-project-manager` | Add to `tools`: `"@kirocrew-core/spawn_run"`, `"@kirocrew-core/spawn_sub_agents"`, `"@kirocrew-core/spawn_status"`. Add `"excludedTools": ["@kirocrew-cron"]`. Leave `allowedTools` unchanged, so in Normal mode each spawn asks for approval. |
 | Prompt of the project manager | Add the delegation protocol from `docs/pm-delegation.md` and a per-task credit cap. Prompts of the other 7 stay as they are. |
 
-Why this form: a per-tool grant (`@kirocrew-core/spawn_run`) means Crew adds the managed server but not the whole-server grant (`_references` in the source), so the PM gets three tools, not all of `kirocrew-core`. Project copies keep `excludedTools` (honoured key), so the change is harmless there. Open question: whether the governance ceiling still prompts per spawn; test it, do not assume.
+Why this form: a per-tool grant (`@kirocrew-core/spawn_run`) means Crew adds the managed server but not the whole-server grant (`_references` in the source), so the PM gets three tools, not all of `kirocrew-core`. Project copies keep `excludedTools` (honoured key), so the change is harmless there. Open question: whether the governance ceiling still prompts per spawn; test it, do not assume. Per-tool grants do prevent Crew from adding the whole-server grant: with the PM spec, Crew's helper adds the managed `kirocrew-core` server entry (needed to run the three tools) but `tools` lists only the three grants. What KAS then mounts from that server is not verified offline; the live check is the second probe in section 1 (PM can load `spawn_run`, and cannot load any other `kirocrew-core` tool, for example `tool::kirocrew-core::memory_recall` or `spawn_steer`).
 
 Tool changes:
 1. `scripts/adf.py`: add `"excludedTools"` to `ALLOWED` (today `adf.py check` rejects the field as unknown).

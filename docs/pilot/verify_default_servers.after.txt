@@ -1,0 +1,9 @@
+adf-architect: custom=True mcpServers=[] crew_tools=[]
+adf-developer: custom=True mcpServers=[] crew_tools=[]
+adf-devops: custom=True mcpServers=[] crew_tools=[]
+adf-documentation: custom=True mcpServers=[] crew_tools=[]
+adf-product-analyst: custom=True mcpServers=[] crew_tools=[]
+adf-project-manager: custom=True mcpServers=['kirocrew-core'] crew_tools=['@kirocrew-core/spawn_run', '@kirocrew-core/spawn_status', '@kirocrew-core/spawn_sub_agents']
+adf-qa: custom=True mcpServers=[] crew_tools=[]
+adf-reviewer: custom=True mcpServers=[] crew_tools=[]
+RESULT: BOUNDARY HOLDS

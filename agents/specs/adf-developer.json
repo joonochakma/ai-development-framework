@@ -13,5 +13,9 @@
     "fs_read",
     "grep",
     "glob"
+  ],
+  "excludedTools": [
+    "@kirocrew-core",
+    "@kirocrew-cron"
   ]
 }

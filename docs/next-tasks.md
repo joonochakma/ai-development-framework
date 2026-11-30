@@ -18,7 +18,7 @@ Approved scope: Phases A, B, C and the round-2 remediation (done in the latest c
 | 12 | Gateway restart validation with `docs/pilot/restart-validation.sh` (pre, restart, post, diff) | D20 | Owner restarts when no chat runs |
 | 13 | Global install of the 8 specs per `docs/rollout-runbook.md` section 3, then repeat the live tests | D20, D23 | Owner approves install; needs #15 first (otherwise every role gets spawn tools) |
 | 14 | WBM pilot per `docs/wbm-integration-plan.md`, phase by phase | D23, D48 | Owner approves per phase and per repo |
-| 15 | Spawn boundary: `excludedTools` on 7 roles, 3 spawn grants on `adf-project-manager`, `adf.py check` rule and tests (`docs/rollout-runbook.md` section 4); then the exercise `docs/pilot/autonomous-exercise.md` | D2, D22, D23 | Owner approval; spec and tool change; independent review before the global install |
+| 15 | DONE 2026-12-01, unreviewed (fresh-session review pending): spawn boundary: `excludedTools` on 7 roles, 3 spawn grants on `adf-project-manager`, `adf.py check` rule and tests (`docs/rollout-runbook.md` section 4); then the exercise `docs/pilot/autonomous-exercise.md` | D2, D22, D23 | Owner approval; spec and tool change; independent review before the global install |
 | 16 | Clear the WBM blockers A1 to A6 in `docs/wbm-preintegration-issues.md` | D23, D48 | Owner decisions |
 
 Out of scope: provider auto-switching (D28), Ollama (D29), model routing (D31), deployments, spend. Windows is unsupported.

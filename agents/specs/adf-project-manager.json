@@ -7,11 +7,17 @@
     "grep",
     "glob",
     "fs_write",
-    "execute_bash"
+    "execute_bash",
+    "@kirocrew-core/spawn_run",
+    "@kirocrew-core/spawn_sub_agents",
+    "@kirocrew-core/spawn_status"
   ],
   "allowedTools": [
     "fs_read",
     "grep",
     "glob"
+  ],
+  "excludedTools": [
+    "@kirocrew-cron"
   ]
 }

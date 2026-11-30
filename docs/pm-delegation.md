@@ -1,6 +1,6 @@
 # How `adf-project-manager` can delegate to the other seven agents
 
-Status: DESIGN. Nothing here is built or tested. Today every role switch is a manual `/agent adf-<role>` plus a prompt. Any change below touches agent specs or tooling, so it is a separate approved task with its own review (`docs/next-tasks.md`).
+Status: DESIGN. The spawn boundary (spec grants, validator, tests) was implemented 2026-12-01 and is unreviewed; the delegation protocol in the PM prompt and the live delegation are not built or tested. Today every role switch is a manual `/agent adf-<role>` plus a prompt. Any change below touches agent specs or tooling, so it is a separate approved task with its own review (`docs/next-tasks.md`).
 
 ## What blocks automatic delegation today
 | Blocker | Evidence |
