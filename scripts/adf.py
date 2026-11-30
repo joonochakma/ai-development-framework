@@ -8,6 +8,7 @@ Commands:
   rollback [--dest D] [--dry-run] [--force]   undo the last install/sync using the manifest
   install-codex --target DIR [--output NAME] [--dry-run] [--force]
   scan [--gitleaks PATH]                  run Gitleaks if it is installed (never installs it)
+  preflight [--dest D] [--baseline F] [--write-baseline F]   integrity check before an autonomous run (read-only on D)
 Only files named adf-*.json (plus .adf-manifest and .adf-backup/) in dest are touched.
 Exit codes: 0 ok, 1 problem/drift/error, 2 conflict or refused filesystem object (nothing written),
 3 scan tool not available (scan not run).
@@ -18,7 +19,7 @@ directory, temp file) is refused instead of followed. Ancestors of the destinati
 normally (on macOS /tmp and /var are themselves symlinks). The destination directory itself must not
 be a symlink. A per-destination exclusive flock on the directory serialises installers.
 """
-import argparse, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, time
+import argparse, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,7 +28,8 @@ import adf_secrets
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "agents" / "specs"
 # Fields listed in Kiro Crew docs/agent-spec-fields.md (shipped with KiroCrew.app; not runtime-tested).
-ALLOWED = {"name", "description", "prompt", "tools", "allowedTools", "excludedTools", "model", "mcpServers", "includeMcpJson"}
+ALLOWED = {"name", "description", "prompt", "tools", "allowedTools", "excludedTools", "model", "mcpServers", "includeMcpJson",
+           "toolsSettings"}
 REQUIRED_PATHS = ["AGENTS.md", "policies", "agents/roles.md", "workflows/development.md", "templates/handover.md"]
 SECRET_MARKERS = ("AKIA", "BEGIN PRIVATE KEY", "ghp_", "xoxb-")
 # Read-only roles may hold only READ_TOOLS; everything else is treated as able to change state because
@@ -61,48 +63,80 @@ READ_TOOLS = {"fs_read", "grep", "glob"}
 DELEGATOR = "adf-project-manager"
 CREW_SERVERS = ("kirocrew-core", "kirocrew-cron")
 SPAWN_GRANTS = {"@kirocrew-core/spawn_run", "@kirocrew-core/spawn_sub_agents", "@kirocrew-core/spawn_status"}
-WILDCARDS = {"*", "@*", "@builtin"}
+# Read-only status reads may skip the prompt; starting a run never may (round-5 L3).
+AUTO_APPROVABLE_CREW = {"@kirocrew-core/spawn_status"}
+WRITE_TOOLS = {"fs_write", "execute_bash"}
+
+# Strict per-role allowlists (round-5 M1). Kiro Crew matches tool entries as case-folded globs (agent_sdk/mcp_refs.py,
+# entry_reaches) and KAS selects its native sub-agent tool by id or pattern (acp/kas_subagent_targets.py). A name-based
+# denylist cannot follow that, so every entry must be EXACTLY one of the strings below: no case variant, no padding, no glob,
+# no alias, no native sub-agent tool, no duplicate. Anything else is rejected.
+ROLE_POLICY = {
+    **{r: {"tools": READ_TOOLS, "required": set(), "excluded": {"@kirocrew-core", "@kirocrew-cron"}}
+       for r in ("adf-architect", "adf-reviewer", "adf-product-analyst")},
+    **{r: {"tools": READ_TOOLS | WRITE_TOOLS, "required": set(), "excluded": {"@kirocrew-core", "@kirocrew-cron"}}
+       for r in ("adf-developer", "adf-devops", "adf-documentation", "adf-qa")},
+    DELEGATOR: {"tools": READ_TOOLS | WRITE_TOOLS | SPAWN_GRANTS, "required": SPAWN_GRANTS, "excluded": {"@kirocrew-cron"}},
+}
+# The project manager may start only these agents. Enforced by Kiro Crew's spawn gate, not by the prompt: the gate reads the
+# PARENT spec's toolsSettings.subagent.availableAgents (case-sensitive fnmatch) for every spawn_run / spawn_sub_agents, on
+# every backend, including a spawn that names no agent (it is resolved first to the agent it would run as) and fails closed when the spec
+# cannot be read (subagent_parts/agent_policy.py, _vet_parent_available_agents; subagent_parts/spawn_allowlists.py). Exact
+# names, no globs.
+SPAWN_TARGETS = sorted(r for r in ROLE_POLICY if r != DELEGATOR)
+DELEGATOR_TOOLS_SETTINGS = {"subagent": {"availableAgents": SPAWN_TARGETS}}
 
 
-def _names_crew(entry):
-    """True when a tool entry can reach a Crew server: a wildcard, or anything naming `@kirocrew...` in any case."""
-    e = entry.strip().lower()
-    return e in WILDCARDS or e.startswith("@kirocrew") or "kirocrew-" in e
+def _exact_list(name, field, value, allowed):
+    """Errors for a list field whose every entry must be an exact member of `allowed` (no duplicates)."""
+    if not isinstance(value, list) or not all(isinstance(t, str) for t in value):
+        return [f"{name}: {field} must be a list of strings"]
+    errs = [f"{name}: {field} entry {t!r} is not in this role's allowlist {sorted(allowed)}" for t in value if t not in allowed]
+    if len(set(value)) != len(value):
+        errs.append(f"{name}: {field} has duplicate entries")
+    return errs
 
 
 def boundary_errors(spec):
-    """Role permission boundary, judged from declared fields. Returns a list of problems (empty = ok).
-    Rules: no wildcard grants and no hand-declared kirocrew servers in any role; only the delegator names crew tools, exactly
-    SPAWN_GRANTS; every other role opts out of both crew servers; the delegator opts out of kirocrew-cron; spawn tools are
-    never auto-approved through `allowedTools`."""
-    errs = []
+    """Strict role permission policy, judged from declared fields only. Returns a list of problems (empty = ok).
+    - The role must have a policy (ROLE_POLICY); an unknown adf-* name is rejected.
+    - tools: every entry exactly in the role's allowlist; the delegator must hold all three spawn grants.
+    - allowedTools: subset of tools, of the read tools, plus spawn_status for the delegator only. spawn_run and
+      spawn_sub_agents are never auto-approved.
+    - excludedTools: exactly the role's opt-out set (Crew's opt-out is the exact strings '@server' or '@server/*', case-sensitive,
+      acp/default_crew_servers.py opted_out).
+    - mcpServers: not allowed in any role (a declared server is mounted as written and skips Crew's own opt-out logic).
+    - includeMcpJson: absent or false (true loads every server in the user's mcp.json).
+    - toolsSettings: absent, except the delegator, which must carry exactly DELEGATOR_TOOLS_SETTINGS."""
     name = spec.get("name")
-    lists = {k: spec.get(k, []) for k in ("tools", "allowedTools", "excludedTools")}
-    if not all(isinstance(v, list) and all(isinstance(t, str) for t in v) for v in lists.values()):
-        return [f"{name}: tools/allowedTools/excludedTools must be lists of strings"]
-    tools, allowed, excluded = lists["tools"], lists["allowedTools"], lists["excludedTools"]
-    for t in tools + allowed:
-        if t.strip().lower() in WILDCARDS:
-            errs.append(f"{name}: wildcard grant {t!r} not allowed")
-    servers = spec.get("mcpServers")
-    if isinstance(servers, dict) and any("kirocrew" in str(k).lower() for k in servers):
-        errs.append(f"{name}: hand-declared kirocrew server in mcpServers (Crew skips its opt-out for a declared server)")
-    crew_in_tools = {t for t in tools if _names_crew(t) and t.strip().lower() not in WILDCARDS}
+    pol = ROLE_POLICY.get(name)
+    if pol is None:
+        return [f"{name!r}: no permission policy for this role (known: {sorted(ROLE_POLICY)})"]
+    errs = []
+    tools = spec.get("tools", [])
+    errs += _exact_list(name, "tools", tools, pol["tools"])
+    if isinstance(tools, list) and not pol["required"] <= set(tools):
+        errs.append(f"{name}: tools must include {sorted(pol['required'] - set(tools))}")
+    auto = READ_TOOLS | (AUTO_APPROVABLE_CREW if name == DELEGATOR else set())
+    allowed = spec.get("allowedTools", [])
+    errs += _exact_list(name, "allowedTools", allowed, auto)
+    if isinstance(allowed, list) and isinstance(tools, list) and not set(allowed) <= set(tools):
+        errs.append(f"{name}: allowedTools must be a subset of tools")
+    excluded = spec.get("excludedTools", [])
+    errs += _exact_list(name, "excludedTools", excluded, pol["excluded"])
+    if isinstance(excluded, list) and set(excluded) != pol["excluded"]:
+        errs.append(f"{name}: excludedTools must be exactly {sorted(pol['excluded'])}")
+    if "model" in spec and not isinstance(spec["model"], str):
+        errs.append(f"{name}: model must be a string")
+    if "mcpServers" in spec:
+        errs.append(f"{name}: mcpServers is not allowed in ADF specs")
+    if spec.get("includeMcpJson", False) is not False:
+        errs.append(f"{name}: includeMcpJson must be absent or false")
     if name == DELEGATOR:
-        if crew_in_tools != SPAWN_GRANTS:
-            errs.append(f"{name}: crew tools must be exactly {sorted(SPAWN_GRANTS)}, got {sorted(crew_in_tools)}")
-        if "@kirocrew-cron" not in excluded:
-            errs.append(f"{name}: excludedTools must contain '@kirocrew-cron'")
-        if "@kirocrew-core" in excluded or any(e.startswith("@kirocrew-core/") for e in excluded):
-            errs.append(f"{name}: excludedTools must not remove its delegation tools")
-        if any(_names_crew(t) for t in allowed):
-            errs.append(f"{name}: spawn tools must not be in allowedTools (each spawn needs approval)")
-    else:
-        if crew_in_tools:
-            errs.append(f"{name}: only {DELEGATOR} may name crew tools, got {sorted(crew_in_tools)}")
-        for srv in CREW_SERVERS:
-            if f"@{srv}" not in excluded:
-                errs.append(f"{name}: excludedTools must contain '@{srv}'")
+        if spec.get("toolsSettings") != DELEGATOR_TOOLS_SETTINGS:
+            errs.append(f"{name}: toolsSettings must be exactly {json.dumps(DELEGATOR_TOOLS_SETTINGS)}")
+    elif "toolsSettings" in spec:
+        errs.append(f"{name}: toolsSettings is allowed only for {DELEGATOR}")
     return errs
 
 
@@ -541,6 +575,104 @@ def status(dest):
     return rc
 
 
+# ---- preflight (round-5 M3) ----
+def _snapshot(d):
+    """{name: sha256} of every regular file directly in the destination, read without following links. `.adf-backup/` is
+    skipped (backups are covered by their own hashes); anything that is not a regular file is reported as its kind."""
+    out = {}
+    for n in sorted(d.listdir()):
+        if n == BACKUPS:
+            continue
+        k = d.kind(n)
+        out[n] = sha(d.read(n)) if k == "file" else f"<{k}>"
+    return out
+
+
+def _repo_clean():
+    """None when agents/specs and scripts match HEAD, else a reason string."""
+    try:
+        r = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "agents/specs", "scripts"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"cannot run git: {e}"
+    if r.returncode:
+        return f"git status failed: {r.stderr.strip()[:200]}"
+    return f"uncommitted changes in agents/specs or scripts:\n{r.stdout.rstrip()}" if r.stdout.strip() else None
+
+
+def preflight(dest, baseline=None, write_baseline=None):
+    """Integrity check to run (as a person, in a terminal) before an autonomous run. Read-only on the destination.
+    Fails when: the repo specs fail `check`; agents/specs or scripts differ from HEAD; the destination is a symlink, not
+    owned by you, or group/world-writable; an installed spec is missing, not a regular file, group/world-writable or
+    differs from the repo; an extra adf-*.json is present; the manifest does not match the installed bytes; or, with
+    --baseline, any file in the destination changed since the baseline was written."""
+    problems = [f"check: {e}" for e in check()]
+    dirty = _repo_clean()
+    if dirty:
+        problems.append(f"repo: {dirty}")
+    d = Dest.open(dest, create=False)
+    if d is None:
+        problems.append(f"destination {dest} does not exist")
+        snap = None
+    else:
+        try:
+            st = os.fstat(d.fd)
+            if st.st_uid != os.getuid():
+                problems.append(f"destination {dest} is not owned by you")
+            if st.st_mode & 0o022:
+                problems.append(f"destination {dest} is group/world-writable")
+            repo = {f.name: f.read_bytes() for f in spec_files()}
+            for n, data in repo.items():
+                k = d.kind(n)
+                if k != "file":
+                    problems.append(f"{n}: {'missing' if k is None else k}")
+                    continue
+                if d.mode(n) & 0o022:
+                    problems.append(f"{n}: group/world-writable")
+                if d.read(n) != data:
+                    problems.append(f"{n}: differs from the repo spec")
+            for n in sorted(x for x in d.listdir() if NAME_RE.fullmatch(x) and x not in repo):
+                problems.append(f"{n}: unexpected adf-* spec in the destination")
+            man = _load_manifest(d)
+            for n, h in man["installed"].items():
+                if d.kind(n) == "file" and sha(d.read(n)) != h:
+                    problems.append(f"{n}: does not match the manifest")
+            snap = _snapshot(d)
+        except (ManifestError, FsError) as e:
+            problems.append(str(e)); snap = None
+        finally:
+            d.close()
+    if baseline and snap is not None:
+        try:
+            base = json.loads(Path(baseline).read_text())
+            if not isinstance(base, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as e:
+            problems.append(f"baseline {baseline}: unreadable ({e})")
+        else:
+            for n in sorted(set(base) | set(snap)):
+                if base.get(n) != snap.get(n):
+                    what = "added" if n not in base else "removed" if n not in snap else "changed"
+                    problems.append(f"baseline: {n} {what}")
+    for p in problems:
+        print(f"FAIL  {p}")
+    if problems:
+        print(f"preflight: {len(problems)} problem(s); do not start an autonomous run")
+        return 1
+    if write_baseline:
+        p = Path(write_baseline)
+        if p.is_symlink():
+            print(f"refusing: {p} is a symlink"); return 2
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".", suffix=".baseline")
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(snap, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, p)
+        print(f"baseline of {len(snap)} file(s) written to {p}")
+    print(f"preflight: ok ({len(spec_files())} specs match the repo at a clean HEAD"
+          + (", destination unchanged since baseline)" if baseline else ")"))
+    return 0
+
+
 # ---- codex ----
 def codex_text():
     """AGENTS.md for providers that read only AGENTS.md: shared rules, roles, and every full role prompt.
@@ -649,6 +781,10 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--force", action="store_true")
     sub.add_parser("scan").add_argument("--gitleaks")
+    p = sub.add_parser("preflight")
+    p.add_argument("--dest", type=Path, default=default_dest())
+    p.add_argument("--baseline", type=Path, help="compare every file in --dest with this snapshot")
+    p.add_argument("--write-baseline", type=Path, help="after a clean preflight, write a snapshot here (keep it outside --dest)")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "check":
@@ -657,6 +793,8 @@ def main(argv=None):
                 print(e)
             print("ok" if not errs else f"{len(errs)} problem(s)")
             return 1 if errs else 0
+        if a.cmd == "preflight":
+            return preflight(a.dest, a.baseline, a.write_baseline)
         if a.cmd == "scan":
             return scan(a.gitleaks)
         if a.cmd == "rollback":

@@ -80,6 +80,62 @@ def _read_nofollow(path, limit=262144):
         return f.read(limit)
 
 
+TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _private_parent(path):
+    """The token file's folder must exist, be a real directory owned by this user and not group/world-accessible, so a
+    token cannot land in a repository working tree (normally 0755) or a shared folder."""
+    parent = Path(path).parent
+    st = os.lstat(parent)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise ValueError(f"token folder {parent} must be a real directory")
+    if st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise ValueError(f"token folder {parent} must be owned by you and mode 0700")
+
+
+def write_token_file(path, token):
+    """Write *token* to *path* with mode 0600 via an O_EXCL temp file and rename (a symlink at *path* is replaced, never
+    followed). Returns the path."""
+    path = Path(path)
+    _private_parent(path)
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"token file {path} exists and is not a regular file")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tok")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(token + "\n"); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def read_token_file(path):
+    """Read a token written by write_token_file: no symlinks, regular file, owner-only folder, exact token shape."""
+    _private_parent(path)
+    try:
+        raw = _read_nofollow(path, 256).decode().strip()
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"cannot read token file {path}: {e}") from None
+    if not TOKEN_RE.fullmatch(raw):
+        raise ValueError(f"token file {path} does not hold a reservation token")
+    return raw
+
+
+def discard_token_file(path, token):
+    """Remove the token file after a successful release, only if it still holds that token."""
+    try:
+        if read_token_file(path) == token:
+            os.unlink(path)
+    except (ValueError, OSError):
+        pass
+
+
 def _num(x):
     if not isinstance(x, (int, float)) or isinstance(x, bool):
         return False
@@ -192,6 +248,14 @@ class Store:
             if paths and self._overlap(paths, r.get("paths", [])):
                 return f"paths overlap with {t} ({r.get('owner')})"
         return None
+
+    def default_token_path(self, task):
+        """<state>/tokens/<task>.token. The folder is created owner-only. Never read implicitly: renew/release must be
+        told the path, so holding the reservation still means knowing where the token is (accident prevention, not auth)."""
+        self._path(task)
+        d = self.dir / "tokens"
+        _ensure_private_dir(d)
+        return d / f"{task}.token"
 
     def _issue_token(self):
         self.last_token = secrets.token_hex(16)
@@ -501,13 +565,22 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    def token_out(p):
+        p.add_argument("--token-file", help="where to write the token (default <state>/tokens/<task>.token); its folder must be "
+                                            "owner-only (0700)")
+        p.add_argument("--print-token", action="store_true", help="print the token instead of writing a file (not recommended)")
+
+    def token_in(p):
+        p.add_argument("--token-file", help="read the token from this file (recommended)")
+        p.add_argument("--token", help="the token itself (visible in the process list and in any captured command line)")
+
     p = sub.add_parser("reserve")
     p.add_argument("--task", required=True); p.add_argument("--owner", required=True)
     p.add_argument("--branch"); p.add_argument("--worktree"); p.add_argument("--paths", nargs="*", default=[])
-    p.add_argument("--ttl", type=int, default=DEFAULT_TTL); p.add_argument("--source", default="")
-    p = sub.add_parser("renew"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--ttl", type=int, default=DEFAULT_TTL); p.add_argument("--token")
-    p = sub.add_parser("release"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--token")
-    p = sub.add_parser("recover"); p.add_argument("--task", required=True); p.add_argument("--by", required=True)
+    p.add_argument("--ttl", type=int, default=DEFAULT_TTL); p.add_argument("--source", default=""); token_out(p)
+    p = sub.add_parser("renew"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); p.add_argument("--ttl", type=int, default=DEFAULT_TTL); token_in(p)
+    p = sub.add_parser("release"); p.add_argument("--task", required=True); p.add_argument("--owner", required=True); token_in(p)
+    p = sub.add_parser("recover"); p.add_argument("--task", required=True); p.add_argument("--by", required=True); token_out(p)
     sub.add_parser("list")
     p = sub.add_parser("log")
     p.add_argument("--task", required=True); p.add_argument("--agent", required=True); p.add_argument("--status", required=True)
@@ -530,24 +603,33 @@ def main(argv=None):
             print("\n".join(find)); print("ok" if ok else "NOT SAFE TO RESUME")
             return 0 if ok else 1
         s = Store(a.state)
-        token = getattr(a, "token", None) or os.environ.get(TOKEN_ENV)
-        if a.cmd == "reserve":
-            ok, m = s.reserve(a.task, a.owner, a.branch, a.worktree, a.paths, a.ttl, a.source)
+        if a.cmd in ("reserve", "recover") and a.print_token and a.token_file:
+            raise ValueError("use either --token-file or --print-token, not both")
+        if a.cmd in ("renew", "release"):
+            given = [x for x in (a.token, a.token_file) if x]
+            if len(given) > 1:
+                raise ValueError("use either --token-file or --token, not both")
+            token = read_token_file(a.token_file) if a.token_file else (a.token or os.environ.get(TOKEN_ENV))
+        if a.cmd in ("reserve", "recover"):
+            if a.cmd == "reserve":
+                ok, m = s.reserve(a.task, a.owner, a.branch, a.worktree, a.paths, a.ttl, a.source)
+            else:
+                ok, m = s.recover(a.task, a.by)
             if ok:
                 print(m)
-                print(f"token: {s.last_token}")
-                print(f"(shown once; keep it secret; pass it as --token or env {TOKEN_ENV} to renew/release)")
+                if a.print_token:
+                    print(f"token: {s.last_token}")
+                    print("(shown because --print-token was given; anything that captures this output now holds it)")
+                else:
+                    path = write_token_file(Path(a.token_file) if a.token_file else s.default_token_path(a.task), s.last_token)
+                    print(f"token written to {path} (mode 0600; not shown). Pass --token-file {path} to renew/release.")
                 return 0
         elif a.cmd == "renew":
             ok, m = s.renew(a.task, a.owner, a.ttl, token)
         elif a.cmd == "release":
             ok, m = s.release(a.task, a.owner, token)
-        elif a.cmd == "recover":
-            ok, m = s.recover(a.task, a.by)
-            if ok:
-                print(m)
-                print(f"token: {s.last_token}")
-                return 0
+            if ok and a.token_file:
+                discard_token_file(Path(a.token_file), token)
         elif a.cmd == "list":
             for r in s.list():
                 print(json.dumps(r, sort_keys=True))

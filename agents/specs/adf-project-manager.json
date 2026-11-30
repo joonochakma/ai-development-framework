@@ -1,7 +1,7 @@
 {
   "name": "adf-project-manager",
   "description": "ADF project manager: Prioritize approved tasks, reserve ownership, track blockers.",
-  "prompt": "You are the project manager role. Prioritize approved tasks, reserve ownership, track blockers. Follow AGENTS.md and policies/ in the AI Development Framework. Never auto-merge, deploy to production, expose secrets or incur unapproved spend. Do not claim completion without test and independent review evidence. Record handovers using templates/handover.md.",
+  "prompt": "You are the project manager role. Prioritize approved tasks, reserve ownership, track blockers. Follow AGENTS.md and policies/ in the AI Development Framework. Never auto-merge, deploy to production, expose secrets or incur unapproved spend. Do not claim completion without test and independent review evidence. Record handovers using templates/handover.md. Delegate only to these seven agents, by exact name: adf-architect, adf-developer, adf-devops, adf-documentation, adf-product-analyst, adf-qa, adf-reviewer. Never spawn kirocrew, any kirocrew-* agent, any other agent, or a spawn with no agent named, and never pass a backend or crew to a spawn. If asked to, refuse and report it. Never put a reservation token in a spawn task, a log, a handover or a reply; pass the token file path instead.",
   "tools": [
     "fs_read",
     "grep",
@@ -15,9 +15,23 @@
   "allowedTools": [
     "fs_read",
     "grep",
-    "glob"
+    "glob",
+    "@kirocrew-core/spawn_status"
   ],
   "excludedTools": [
     "@kirocrew-cron"
-  ]
+  ],
+  "toolsSettings": {
+    "subagent": {
+      "availableAgents": [
+        "adf-architect",
+        "adf-developer",
+        "adf-devops",
+        "adf-documentation",
+        "adf-product-analyst",
+        "adf-qa",
+        "adf-reviewer"
+      ]
+    }
+  }
 }

@@ -350,7 +350,7 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             a = ["--state", t]; out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(c.main(a + ["reserve", "--task", "A", "--owner", "x"]), 0)
+                self.assertEqual(c.main(a + ["reserve", "--task", "A", "--owner", "x", "--print-token"]), 0)
             tok = [l.split()[1] for l in out.getvalue().splitlines() if l.startswith("token: ")][0]
             self.assertNotIn(tok, json.dumps(c.Store(t).list()))                       # never listed
             self.assertNotIn(tok, (Path(t) / "reservations/A.json").read_text())      # only its hash is stored
@@ -360,6 +360,95 @@ class Cli(unittest.TestCase):
                 self.assertEqual(c.main(a + ["release", "--task", "A", "--owner", "x"]), 0)
             finally:
                 del os.environ[c.TOKEN_ENV]
+
+
+class TokenHandling(unittest.TestCase):
+    """Round-5 finding L4: the token must not reach stdout, logs, lists or spawn text by default."""
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.a = ["--state", self.t.name]
+
+    def tearDown(self): self.t.cleanup()
+
+    def run_cli(self, *args):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = c.main(self.a + list(args))
+        return rc, out.getvalue()
+
+    def test_default_reserve_writes_a_private_file_and_prints_no_token(self):
+        import os, stat
+        rc, out = self.run_cli("reserve", "--task", "A", "--owner", "x")
+        self.assertEqual(rc, 0)
+        path = Path(self.t.name) / "tokens" / "A.token"
+        tok = path.read_text().strip()
+        self.assertRegex(tok, r"^[0-9a-f]{32}$")
+        self.assertNotIn(tok, out)
+        self.assertIn(str(path), out)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(path.parent).st_mode) & 0o077, 0)
+        for f in (Path(self.t.name) / "activity.jsonl", Path(self.t.name) / "reservations" / "A.json"):
+            self.assertNotIn(tok, f.read_text(), f)
+        rc, listed = self.run_cli("list")
+        self.assertNotIn(tok, listed)
+
+    def test_renew_and_release_with_token_file_then_file_is_removed(self):
+        self.run_cli("reserve", "--task", "A", "--owner", "x")
+        path = str(Path(self.t.name) / "tokens" / "A.token")
+        self.assertEqual(self.run_cli("renew", "--task", "A", "--owner", "x", "--token-file", path)[0], 0)
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "y", "--token-file", path)[0], 2)  # wrong owner
+        self.assertTrue(Path(path).exists())
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "x", "--token-file", path)[0], 0)
+        self.assertFalse(Path(path).exists())
+
+    def test_token_file_is_never_read_implicitly(self):
+        self.run_cli("reserve", "--task", "A", "--owner", "x")
+        rc, out = self.run_cli("release", "--task", "A", "--owner", "x")
+        self.assertEqual(rc, 2); self.assertIn("ownership not verified", out)
+
+    def test_recover_writes_a_new_token_file_and_old_token_fails(self):
+        clk = Clock(); s = c.Store(self.t.name, now=clk)
+        self.run_cli("reserve", "--task", "A", "--owner", "x", "--ttl", "1")
+        path = Path(self.t.name) / "tokens" / "A.token"
+        old = path.read_text().strip()
+        import time; time.sleep(1.2)
+        rc, out = self.run_cli("recover", "--task", "A", "--by", "y")
+        self.assertEqual(rc, 0)
+        new = path.read_text().strip()
+        self.assertNotEqual(old, new); self.assertNotIn(new, out)
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "y", "--token", old)[0], 2)
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "y", "--token-file", str(path))[0], 0)
+
+    def test_custom_token_file_folder_must_be_private(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            os.chmod(d, 0o755)
+            rc, out = self.run_cli("reserve", "--task", "A", "--owner", "x", "--token-file", f"{d}/a.token")
+            self.assertEqual(rc, 1); self.assertIn("mode 0700", out)
+            os.chmod(d, 0o700)
+            rc, out = self.run_cli("reserve", "--task", "B", "--owner", "x", "--token-file", f"{d}/b.token")
+            self.assertEqual(rc, 0); self.assertTrue(Path(d, "b.token").is_file())
+
+    def test_symlinked_or_malformed_token_files_are_refused(self):
+        import os
+        self.run_cli("reserve", "--task", "A", "--owner", "x")
+        tokdir = Path(self.t.name) / "tokens"
+        (tokdir / "bad.token").write_text("not a token\n")
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "x", "--token-file", str(tokdir / "bad.token"))[0], 1)
+        os.symlink(tokdir / "A.token", tokdir / "link.token")
+        self.assertEqual(self.run_cli("release", "--task", "A", "--owner", "x", "--token-file", str(tokdir / "link.token"))[0], 1)
+        self.assertEqual(len(c.Store(self.t.name).list()), 1)
+
+    def test_conflicting_token_options_are_refused(self):
+        rc, _ = self.run_cli("reserve", "--task", "A", "--owner", "x", "--print-token", "--token-file", "/tmp/x")
+        self.assertEqual(rc, 1)
+        rc, _ = self.run_cli("release", "--task", "A", "--owner", "x", "--token", "a" * 32, "--token-file", "/tmp/x")
+        self.assertEqual(rc, 1)
+
+    def test_pm_delegation_doc_never_puts_the_token_in_spawn_text(self):
+        doc = (ROOT / "docs/pm-delegation.md").read_text()
+        self.assertNotIn("Pass the token only in the task text", doc)
+        self.assertIn("--token-file", doc)
 
 
 class OwnershipAndSchema(unittest.TestCase):

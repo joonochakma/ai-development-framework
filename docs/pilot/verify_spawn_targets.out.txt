@@ -1,0 +1,20 @@
+declared availableAgents: ['adf-architect', 'adf-developer', 'adf-devops', 'adf-documentation', 'adf-product-analyst', 'adf-qa', 'adf-reviewer']
+ok  ALLOWED  adf-architect
+ok  ALLOWED  adf-developer
+ok  ALLOWED  adf-devops
+ok  ALLOWED  adf-documentation
+ok  ALLOWED  adf-product-analyst
+ok  ALLOWED  adf-qa
+ok  ALLOWED  adf-reviewer
+ok  REFUSED  adf-project-manager
+ok  REFUSED  kirocrew
+ok  REFUSED  kirocrew-research
+ok  REFUSED  kirocrew-worker
+ok  REFUSED  ADF-QA
+ok  REFUSED  adf-qa-x
+ok  REFUSED  adf-*
+ok  REFUSED  adf-evil
+ok  REFUSED  mate
+ok  REFUSED  kiro_default
+without toolsSettings, kirocrew is ALLOWED
+RESULT: TARGETS RESTRICTED

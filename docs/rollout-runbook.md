@@ -120,6 +120,8 @@ Do not run `rm ~/.kiro/agents/adf-*.json`. After any rollback, restart the gatew
 Stop at: a `conflict`, any changed `kirocrew-*` file, a read-only role that loads a write or spawn tool, or an approval prompt that behaves differently from Normal mode.
 
 ## 4. Minimal plan: spawn tools only for `adf-project-manager`
+Update after round 5 (2026-12-01): reviewed (`docs/review/review-record-5.md`, `-qa.md`, PASS WITH CONDITIONS). The rules below are superseded by strict per-role allowlists (`ROLE_POLICY` in `scripts/adf.py`), the PM's `toolsSettings.subagent.availableAgents` spawn target list, `spawn_status` in the PM's `allowedTools`, token files, and `adf.py preflight`, which must pass (with a baseline) before and after every autonomous run. What each control is and is not: `docs/trust-model.md`, "Delegation boundary". Those changes await the focused re-review in `docs/review/review-package-round5-fix.md`; section 3 stays blocked until it is recorded.
+
 This is the smallest change that makes section 3 safe and enables delegation. **Implemented 2026-12-01 on `feature/framework-v1` (owner approval given), unreviewed until a fresh-session review is recorded in `docs/review/`.** Results of the offline check against Kiro Crew's own helper: `docs/pilot/verify_default_servers.before.txt` (all 8 roles would get both servers) and `.after.txt` (7 roles get none; the PM gets `kirocrew-core` with only its three spawn grants). Review package: `docs/review/review-package-boundary.md`.
 
 Spec changes (`agents/specs/adf-*.json`):

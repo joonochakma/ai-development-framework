@@ -1,6 +1,6 @@
 # Independent review package: delegation boundary (round 5)
 
-Status: NOT YET REVIEWED. Review commit: `23672a0` on `feature/framework-v1` (base `cfab6fa`). Author session: `adf-developer` in the dashboard chat that wrote it. The review must come from a different, fresh session. All sessions share one model family, so independence is not authenticated and this is not human review.
+Status: REVIEWED in round 5 (`docs/review/review-record-5.md` reviewer, `docs/review/review-record-5-qa.md` QA), both PASS WITH CONDITIONS; fixes in the next commits, focused re-review package `docs/review/review-package-round5-fix.md`. Correction: the commit actually reviewed was `7c131b2` (`7c131b2d2d363df75439946c772d8d35f0bf6472`), which is the implementation commit `23672a0` plus this package and `docs/handovers/2026-12-01-spawn-boundary.md` only (`git diff --stat 23672a0 7c131b2`: 2 files, 54 insertions). Original text follows. Review commit: `23672a0` on `feature/framework-v1` (base `cfab6fa`). Author session: `adf-developer` in the dashboard chat that wrote it. The review must come from a different, fresh session. All sessions share one model family, so independence is not authenticated and this is not human review.
 
 ## What changed (and nothing else)
 | File | Change |
