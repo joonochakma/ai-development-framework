@@ -1,6 +1,6 @@
 # Plan: global install of the `adf-*` agents into `~/.kiro/agents`
 
-Status: PLAN ONLY. Not executed. Needs the owner's explicit approval. It also needs the live checks in `docs/pilot/live-validation-2026-12-01.md` section 2 to pass first. The install tool, its backups and rollback are in `docs/install-rollback-macos.md`; this file adds the decision, the order of steps and the checks.
+Status: PLAN ONLY. **Superseded for commands by `docs/rollout-runbook.md` section 3, and blocked until its section 4 (spawn boundary) is done: a global install of the current specs would give every role Crew's spawn tools.** Not executed. Needs the owner's explicit approval. It also needs the live checks in `docs/pilot/live-validation-2026-12-01.md` section 2 to pass first. The install tool, its backups and rollback are in `docs/install-rollback-macos.md`; this file adds the decision, the order of steps and the checks.
 
 ## Why do it, and why not
 | Need | Project scope (today) | Global |

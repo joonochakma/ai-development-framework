@@ -14,6 +14,8 @@ Status: DESIGN. Nothing here is built or tested. Today every role switch is a ma
 ## The mechanism Kiro Crew gives us
 `spawn_run(tasks=[...], agents=["adf-qa", ...])` starts named agents as sub-agents, each in a fresh session with its own prompt and tools. Results come back as completion events in the parent chat, without a prompt from you (docs `subagents.md`). `spawn_sub_agents` does the same and waits. `spawn_status` reads a run's transcript. Sub-agents may nest. Limits: 3 hours per task, 1000 tool calls, memory guard.
 
+Update 2026-12-01: Kiro Crew adds `kirocrew-core` (with the spawn tools) and `kirocrew-cron` to every user-level custom spec that has a non-empty `tools` list, unless the spec opts out in `excludedTools`. So the other seven roles must opt out, or a global install gives them spawn tools too. The exact spec, check and test changes are in `docs/rollout-runbook.md` section 4, and the exercise in `docs/pilot/autonomous-exercise.md`.
+
 ## Recommended design (3 changes, all needing approval)
 1. **Global install** of the 8 specs (`docs/global-install-plan.md`), so `spawn_run` can find them.
 2. **Give only the PM the spawn tools.** In `agents/specs/adf-project-manager.json` add `@kirocrew-core/spawn_run`, `@kirocrew-core/spawn_sub_agents`, `@kirocrew-core/spawn_status`. Give no other role a spawn tool, so the delegation graph is a star: PM to roles, never role to role. The PM keeps `fs_write` and `execute_bash` (it runs `adf_coord.py`). A prompt rule limits it to reservations, logs and handovers; that is a rule, not enforcement. Whether a user-level spec naming `@kirocrew-core/...` gets the server added automatically is documented but untested; test it in a scratch run first.

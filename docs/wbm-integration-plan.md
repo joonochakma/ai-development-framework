@@ -1,5 +1,7 @@
 # Plan: using the ADF agents on the WBM repositories
 
+Updated 2026-12-01: read `docs/wbm-preintegration-issues.md` (blocking issues A1 to A6) and `docs/rollout-runbook.md` first. Global install must wait for the spawn boundary (runbook section 4).
+
 Status: PLAN ONLY. No WBM repository was modified for this plan. WBM files were read-only (`git status`, `git log`, `AGENTS.md`, directory listings) on 2026-12-01. Each step that changes a WBM repo needs your written approval, per repo.
 
 ## Gate: do not start until
@@ -14,10 +16,10 @@ Location: `/Users/joonopohrchakma/Documents/ChatGPT/WBM 2/` (a `planning` folder
 |---|---|---|---|---|
 | `wbm-frontend` | `docs/alpha-calendar-status` (upstream gone) | `AGENTS.md` 64 lines: work only in this repo; Next.js App Router, strict TypeScript, Tailwind; no deploy; tenant isolation | `ci`, `release`, `security` | no `.kiro` folder |
 | `wbm-backend` | `test/calendar-operator-sdk-qualification` (upstream gone) | `AGENTS.md` 109 lines: work only in this repo; Spec Kit layout; Cognito token checks; deny by default; CDK belongs in infra | `ci`, `release`, `security` | no `.kiro` folder |
-| `wbm-infrastructure` | `feat/cognito-wbm-branding` (upstream gone), **2 uncommitted modified files** (`lib/modules/publication.ts`, `lib/publication/config.ts`) | `AGENTS.md` 102 lines: synth-only unless authorised; AWS operations, IAM, bootstrap, deploy need explicit authorisation | `ci`, `deploy-dev`, `deploy-prod`, `qualify-cosign-source`, `release`, `security` | no `.kiro` folder; do not touch the uncommitted files |
+| `wbm-infrastructure` | `feat/cognito-wbm-branding` (upstream gone), **5 uncommitted modified files** (IAM trust and local-operator changes; corrected 2026-12-01, see `docs/wbm-preintegration-issues.md`) | `AGENTS.md` 102 lines: synth-only unless authorised; AWS operations, IAM, bootstrap, deploy need explicit authorisation | `ci`, `deploy-dev`, `deploy-prod`, `qualify-cosign-source`, `release`, `security` | no `.kiro` folder; do not touch the uncommitted files (backup patch kept outside the repo) |
 | `wbm-docs` | `docs/calendar-setup-ready-checkpoint` | `AGENTS.md` 7 lines: shared instructions; do not merge, deploy, resume Actions, change live AWS or add paid services; "Do not assume tool-native agent configuration" | none | no `.kiro` folder |
 
-Every repo already has an `AGENTS.md`. ADF's rule is that project restrictions win. So ADF must add to them, never replace them. None of the 4 branches is a clean base for new work: three have a gone upstream and one has uncommitted edits.
+Every repo already has an `AGENTS.md`. ADF's rule is that project restrictions win. So ADF must add to them, never replace them. None of the 4 branches is a clean base for new work: three have a gone upstream and one has uncommitted edits. Blocking issues, evidence and decisions: `docs/wbm-preintegration-issues.md`.
 
 ## Rules the plan keeps
 - Each repo's own `AGENTS.md` and specs take precedence over `AGENTS.md` of ADF.
