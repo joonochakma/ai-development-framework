@@ -1,11 +1,11 @@
 # Handover: framework-v1
 - Task ID / reservation owner: framework-v1 / Kiro Crew (author session)
-- Repository / branch / commit: ai-development-framework / feature/framework-v1 / b84c90b
-- Working tree status: clean at the commit above; later commits only add docs and review records
+- Repository / branch / commit: ai-development-framework / feature/framework-v1 / 6df4b34
+- Working tree status: clean at the commit above; later commits only touch this handover
 - Scope and acceptance criteria: Phases A, B, C approved by the product owner 2026-11-30. D7 off by default and off for this project. Trello (D1, D11) unverified, no Trello code. No global install, no WBM changes, no PRs, no merges, no spend.
-- Changes and decisions: Phase A: read-only roles lost execute_bash; effective-capability check in scripts/adf.py; install has dry-run, backup, conflict detection (exit 2), manifest, rollback; install-codex never overwrites a non-ADF AGENTS.md. Phase B: scripts/adf_coord.py with reservations (flock, atomic, branch/worktree/path conflicts, expiry, logged recovery), activity log with redaction, handover validator, resume check. D1-D20 numbering adopted; docs/requirements-traceability.md rebuilt.
-- Commands and actual results: python3 -m unittest discover tests -> 40 tests OK. python3 scripts/adf.py check -> ok. kirocrew agent validate agents/specs -> 0 problems. All install tests use temp dirs; ~/.kiro/agents untouched.
-- Independent review evidence: none yet. A separate reviewer session is being run in Phase C; see docs/review/ for the record when it exists.
-- Blockers and next action: Codex CLI not installed, so Codex-native behaviour is untested. Trello access unverified. Next: record reviewer findings, fix blocking ones, update this handover.
-- Usage metrics (unknown if unavailable): unknown
-- Status (in progress / implemented / reviewed / merged / deployed): implemented, not reviewed
+- Changes and decisions: Phase A installer hardening (dry-run, backup, conflicts exit 2, manifest, rollback, symlink refusal, codex never overwrites). Phase B scripts/adf_coord.py (reservations, activity log, handover validator, resume check). Phase C: separate-session review of ed12b06 found 3 blocking, 12 major, 4 minor; all fixed in 6df4b34 with regression tests. D1-D20 numbering adopted. Traceability: 1 Implemented (unreviewed), 21 Partial, 12 Documented, 14 Not started, 2 Blocked.
+- Commands and actual results: python3 -m unittest discover tests -> 61 tests OK. python3 scripts/adf.py check -> ok. kirocrew agent validate agents/specs -> 0 problems. All install tests use temp dirs; ~/.kiro/agents untouched.
+- Independent review evidence: round 1 done by subagent session 6d8ce479cfdc3023 on ed12b06 (record docs/review/review-record.md). Round 2 on the fixes is pending, so the current code is not independently reviewed.
+- Blockers and next action: Round 2 needs a new reviewer session. Codex CLI and kiro-cli not installed, so runtime behaviour is untested. Trello access unverified. Open items are in docs/review/review-record.md and docs/next-tasks.md.
+- Usage metrics (unknown if unavailable): reviewer run 7.76 credits, 6m14s; other usage unknown
+- Status (in progress / implemented / reviewed / merged / deployed): implemented, not reviewed (fixes await round 2)
