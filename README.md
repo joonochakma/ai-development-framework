@@ -105,4 +105,3 @@ python3 scripts/adf.py scan
 ## Project status and limitations
 
 Development-stage framework. The initial pilot used WBM, but its application requirements are not part of ADF's general scope. Review through round 4 was performed by same-family agent sessions (READY WITH CONDITIONS), not independent human review. The latest commit has not been independently verified. Native integrations, orchestration and permission enforcement must be validated before relying on them. ADF is not itself a hosted agent runtime or a shared credit pool.
-
