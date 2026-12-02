@@ -59,8 +59,49 @@ These are responsibilities, not a guarantee that every host can automatically sp
 
 Keep shared framework policy separate from project requirements. Prefer explicit scope, small reviewable changes, evidence-based completion and human control over consequential actions. Never store credentials in agent instructions or handovers. Treat host-specific permissions as a separate enforcement layer.
 
-## Project status
+## Tool compatibility
 
-The main branch contains the initial framework foundation. Active implementation and installation instructions are available on the [feature/framework-v1 development branch](../../tree/feature/framework-v1). Automation is not yet operational on main. The initial pilot used WBM; its application requirements remain in its own repositories.
+| Tool | Integration | Status |
+| --- | --- | --- |
+| Kiro | Agent configuration via sync tooling | Pilot integration; validate permissions and scope locally |
+| Codex | Generated AGENTS.md | Installation command available; runtime validation required |
+| Other assistants | Shared policies and handover documents | Manual adoption; native adapters not assumed |
 
-Native integrations and permission enforcement require validation. ADF is not a hosted agent runtime or a shared credit pool.
+## Getting started
+
+Supported platforms for the current tooling: macOS and Linux. Python 3 is required.
+
+```sh
+python3 scripts/adf.py check
+python3 -m unittest discover -s tests
+```
+
+For Codex, generate instructions in a target project:
+
+```sh
+python3 scripts/adf.py install-codex --target <dir>
+```
+
+For Kiro, the documented global installation command is:
+
+```sh
+python3 scripts/adf.py sync-kiro
+```
+
+This writes adf-* agents to ~/.kiro/agents. Review the command options and existing configuration before installation; prefer project-scoped setup when isolation is required. Review generated files before using them.
+
+Optional secret scan (requires an existing Gitleaks installation; does not install it):
+
+```sh
+python3 scripts/adf.py scan
+```
+
+## Documentation and handovers
+
+- [Handovers](docs/handovers/)
+- [Trust model and known limits](docs/trust-model.md)
+- [Review records](docs/review/)
+
+## Project status and limitations
+
+Development-stage framework. The initial pilot used WBM, but its application requirements are not part of ADF's general scope. Review through round 4 was performed by same-family agent sessions (READY WITH CONDITIONS), not independent human review. The latest commit has not been independently verified. Native integrations, orchestration and permission enforcement must be validated before relying on them. ADF is not itself a hosted agent runtime or a shared credit pool.

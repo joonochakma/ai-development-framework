@@ -1,0 +1,2 @@
+# Shared agent instructions
+Read project-specific instructions and approved task backlog first. Reserve a task, verify dependencies, use an isolated branch/worktree, implement bounded changes, run tests, request independent review, record evidence and handover. Never auto-merge, deploy production, expose secrets or incur unapproved spend. Stop or skip blocked tasks. Project-specific restrictions take precedence. Do not claim completion without evidence.

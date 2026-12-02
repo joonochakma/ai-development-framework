@@ -1,0 +1,32 @@
+rc=0 :: install-kiro --dest $P/agents --dry-run
+kirocrew.json
+rc=0 :: install-kiro --dest $P/agents
+rc=0 :: install-kiro --dest $P/agents
+rc=0 :: sync-kiro --dest $P/agents
+rc=0 :: status --dest $P/agents
+--- validate only the 8 installed ADF specs with kirocrew
+Checked 8 agent spec(s): 0 problem(s).
+--- inspect one installed spec's tool permissions
+adf-architect        tools= ['fs_read', 'grep', 'glob'] allowed= ['fs_read', 'grep', 'glob']
+adf-developer        tools= ['fs_read', 'grep', 'glob', 'fs_write', 'execute_bash'] allowed= ['fs_read', 'grep', 'glob']
+adf-devops           tools= ['fs_read', 'grep', 'glob', 'fs_write', 'execute_bash'] allowed= ['fs_read', 'grep', 'glob']
+adf-documentation    tools= ['fs_read', 'grep', 'glob', 'fs_write', 'execute_bash'] allowed= ['fs_read', 'grep', 'glob']
+adf-product-analyst  tools= ['fs_read', 'grep', 'glob'] allowed= ['fs_read', 'grep', 'glob']
+adf-project-manager  tools= ['fs_read', 'grep', 'glob', 'fs_write', 'execute_bash'] allowed= ['fs_read', 'grep', 'glob']
+adf-qa               tools= ['fs_read', 'grep', 'glob', 'fs_write', 'execute_bash'] allowed= ['fs_read', 'grep', 'glob']
+adf-reviewer         tools= ['fs_read', 'grep', 'glob'] allowed= ['fs_read', 'grep', 'glob']
+--- conflict, force, rollback
+rc=2 :: install-kiro --dest $P/agents
+rc=0 :: install-kiro --dest $P/agents --force
+rc=0 :: rollback --dest $P/agents
+rc=0 :: rollback --dest $P/agents --force
+--- codex
+rc=2 :: install-codex --target $P/proj
+rc=0 :: install-codex --target $P/proj --output AGENTS.adf.md
+MINE
+--- unsafe destinations
+rc=2 :: install-kiro --dest $P/link
+rc=2 :: install-kiro --dest $P/afile
+--- real ~/.kiro/agents unchanged?
+e7bac2502377cb84f55ec8cee6950dfd261fb43fbe6168ec02ddd64225d41992  -
+e7bac2502377cb84f55ec8cee6950dfd261fb43fbe6168ec02ddd64225d41992  -

@@ -1,0 +1,11 @@
+# Handover: DEMO-1
+- Task ID / reservation owner: DEMO-1 / adf-developer
+- Repository / branch / commit: demo / feature/demo-1 / a70ead8
+- Working tree status: clean; later commits only add the review record and this handover
+- Scope and acceptance criteria: add slugify helper with unit tests; ASCII only by design
+- Changes and decisions: src/slug.py and tests/test_slug.py
+- Commands and actual results: python3 -m unittest discover -s tests -> Ran 3 tests, OK
+- Independent review evidence: reviewer=demo-reviewer-session session=e526550f26a81ab4 record=docs/review/review-record-demo.md
+- Blockers and next action: reviewer conditions: document or handle non-ASCII input and empty slugs, add edge-case tests
+- Usage metrics: reviewer 0.40 credits
+- Status: reviewed (separate agent session, PASS WITH CONDITIONS; not human review)

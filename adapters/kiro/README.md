@@ -1,0 +1,5 @@
+# Kiro Crew adapter
+Per Kiro Crew docs shipped with KiroCrew.app (`kiro_crew/docs/agent-spec-fields.md`; not runtime-tested): specs live at `~/.kiro/agents/<name>.json`; kiro-cli silently falls back to its default agent when a spec has unknown keys. `kirocrew agent validate agents/specs` checked the 8 specs (0 problems) on 2026-11-30, before the round-2 remediation; it was not rerun for this README.
+Install: `python3 scripts/adf.py install-kiro` (or `sync-kiro` to prune stale `adf-*` specs). Only `adf-*.json`, `.adf-manifest` and `.adf-backup/` are touched. Run `--dry-run` first.
+Permissions: the three read-only roles hold only `fs_read`, `grep`, `glob` (enforced by `scripts/adf.py check`). The other five roles list `fs_write` and `execute_bash` in `tools` with a read-only `allowedTools`. Whether kiro-cli honours `allowedTools` as an approval gate was NOT tested. Treat those five roles as able to change files and run commands.
+Caveat: the `codex` ACP backend receives no agent spec, so these specs apply to the Kiro surfaces only. Automatic orchestration of these agents is not verified. Nothing here has been runtime-validated in kiro-cli.

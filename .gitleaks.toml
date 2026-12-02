@@ -1,0 +1,10 @@
+# Used by `python3 scripts/adf.py scan` (Gitleaks must already be installed; ADF never installs it).
+# Not executed by the author: Gitleaks was not available on the review machine.
+title = "ai-development-framework"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "synthetic credentials assembled at runtime for the redaction tests"
+paths = ['''tests/test_coord.py''', '''tests/test_round3.py''']

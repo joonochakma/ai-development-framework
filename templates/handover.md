@@ -1,0 +1,11 @@
+# Handover
+- Task ID / reservation owner:
+- Repository / branch / commit:
+- Working tree status:
+- Scope and acceptance criteria:
+- Changes and decisions:
+- Commands and actual results:
+- Independent review evidence:
+- Blockers and next action:
+- Usage metrics (unknown if unavailable):
+- Status (in progress / implemented / reviewed / merged / deployed):
